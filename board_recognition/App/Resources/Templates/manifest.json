@@ -1,0 +1,102 @@
+[
+  {
+    "number": 2,
+    "file": "2_0.png",
+    "font": "Tinos-Regular.ttf"
+  },
+  {
+    "number": 3,
+    "file": "3_1.png",
+    "font": "Tinos-Regular.ttf"
+  },
+  {
+    "number": 4,
+    "file": "4_2.png",
+    "font": "Tinos-Regular.ttf"
+  },
+  {
+    "number": 5,
+    "file": "5_3.png",
+    "font": "Tinos-Regular.ttf"
+  },
+  {
+    "number": 6,
+    "file": "6_4.png",
+    "font": "Tinos-Regular.ttf"
+  },
+  {
+    "number": 8,
+    "file": "8_5.png",
+    "font": "Tinos-Regular.ttf"
+  },
+  {
+    "number": 9,
+    "file": "9_6.png",
+    "font": "Tinos-Regular.ttf"
+  },
+  {
+    "number": 10,
+    "file": "10_7.png",
+    "font": "Tinos-Regular.ttf"
+  },
+  {
+    "number": 11,
+    "file": "11_8.png",
+    "font": "Tinos-Regular.ttf"
+  },
+  {
+    "number": 12,
+    "file": "12_9.png",
+    "font": "Tinos-Regular.ttf"
+  },
+  {
+    "number": 2,
+    "file": "2_10.png",
+    "font": "Tinos-Bold.ttf"
+  },
+  {
+    "number": 3,
+    "file": "3_11.png",
+    "font": "Tinos-Bold.ttf"
+  },
+  {
+    "number": 4,
+    "file": "4_12.png",
+    "font": "Tinos-Bold.ttf"
+  },
+  {
+    "number": 5,
+    "file": "5_13.png",
+    "font": "Tinos-Bold.ttf"
+  },
+  {
+    "number": 6,
+    "file": "6_14.png",
+    "font": "Tinos-Bold.ttf"
+  },
+  {
+    "number": 8,
+    "file": "8_15.png",
+    "font": "Tinos-Bold.ttf"
+  },
+  {
+    "number": 9,
+    "file": "9_16.png",
+    "font": "Tinos-Bold.ttf"
+  },
+  {
+    "number": 10,
+    "file": "10_17.png",
+    "font": "Tinos-Bold.ttf"
+  },
+  {
+    "number": 11,
+    "file": "11_18.png",
+    "font": "Tinos-Bold.ttf"
+  },
+  {
+    "number": 12,
+    "file": "12_19.png",
+    "font": "Tinos-Bold.ttf"
+  }
+]

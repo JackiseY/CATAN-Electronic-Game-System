@@ -1,0 +1,5 @@
+# Test image generation only; the installed iOS app contains no Python runtime.
+# Native recognition remains pinned to OpenCV 4.12.0 in the setup scripts.
+opencv-python==5.0.0.93
+numpy==2.5.4
+Pillow==13.0.0
