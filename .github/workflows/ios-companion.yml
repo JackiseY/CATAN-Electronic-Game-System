@@ -1,10 +1,10 @@
 name: iOS companion quality
 on:
   pull_request:
-    paths: ['board_recognition/App/**', '.github/workflows/ios-companion.yml']
+    paths: ['board_recognition/App/**', '.github/workflows/**']
   push:
     branches: ['main', 'jackie/ios-companion-app', 'jackie/full-game-ui-integration']
-    paths: ['board_recognition/App/**', '.github/workflows/ios-companion.yml']
+    paths: ['board_recognition/App/**', '.github/workflows/**']
   workflow_dispatch:
 permissions:
   contents: read

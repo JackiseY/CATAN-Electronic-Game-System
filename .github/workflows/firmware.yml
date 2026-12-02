@@ -19,6 +19,8 @@ jobs:
         run: bash tools/test-board-integration.sh
       - name: Headless LVGL workflow checks
         shell: bash
-        run: bash tools/test-game-ui.sh
+        run: |
+          source /opt/esp/idf/export.sh
+          bash tools/test-game-ui.sh
       - name: Publication credential check
         run: python3 tools/check-publication.py
