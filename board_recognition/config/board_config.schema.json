@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Confirmed Catan configuration shared with the iOS app",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "board_id", "revision", "layout", "orientation", "robber_tile_id", "tiles"],
+  "properties": {
+    "schema": {"const": "board_config_v1"},
+    "board_id": {"type": "string", "format": "uuid"},
+    "revision": {"type": "integer", "minimum": 1},
+    "layout": {"const": "standard19"},
+    "orientation": {"const": "user_anchor_v1"},
+    "robber_tile_id": {"type": "string", "pattern": "^r[0-4]c[0-4]$"},
+    "tiles": {"type": "array", "minItems": 19, "maxItems": 19, "items": {
+      "type": "object", "additionalProperties": false, "required": ["id", "terrain", "number"],
+      "properties": {
+        "id": {"type": "string", "pattern": "^r[0-4]c[0-4]$"},
+        "terrain": {"enum": ["forest", "pasture", "fields", "hills", "mountains", "desert"]},
+        "number": {"enum": [null, 2, 3, 4, 5, 6, 8, 9, 10, 11, 12]}
+      }
+    }}
+  },
+  "$comment": "confirmation.py additionally validates exact IDs, inventories, Desert/null pairing, Robber placement and explicit human review. JSON Schema alone cannot establish correctness."
+}

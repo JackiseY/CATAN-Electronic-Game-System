@@ -1,0 +1,38 @@
+name: iOS companion quality
+on:
+  pull_request:
+    paths: ['board_recognition/App/**', '.github/workflows/ios-companion.yml']
+  push:
+    branches: ['main', 'jackie/ios-companion-app', 'jackie/full-game-ui-integration']
+    paths: ['board_recognition/App/**', '.github/workflows/ios-companion.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  contracts:
+    runs-on: macos-15
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+        working-directory: board_recognition/App
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Public source and credential checks
+        run: |
+          python3 Scripts/public_preflight.py
+          python3 Scripts/test_public_preflight.py
+      - name: Board contracts
+        run: |
+          mkdir -p .build
+          xcrun swiftc -module-cache-path .build/SwiftModuleCache \
+            Sources/Models/Board.swift Sources/Models/GeminiService.swift \
+            Sources/Models/GeminiModels.swift Sources/Models/BoardExport.swift \
+            Sources/Models/PhotoCoordinates.swift Tests/ModelTests.swift -o .build/model_tests
+          .build/model_tests
+      - name: BLE transfer protocol checks
+        run: bash Scripts/check_transfer.sh
+      - name: Mock Gemini network checks
+        run: bash Scripts/check_gemini.sh
+# Native recognition and hosted XCTest require the pinned OpenCV build and an
+# installed iOS runtime. Run the complete local suite documented in README.md.

@@ -1,0 +1,160 @@
+{
+  "hexes": [
+    {
+      "position": "r1c1",
+      "terrain": "pasture",
+      "resource": "wool",
+      "number": 3
+    },
+    {
+      "position": "r1c2",
+      "terrain": "mountains",
+      "resource": "ore",
+      "number": 10
+    },
+    {
+      "position": "r1c3",
+      "terrain": "pasture",
+      "resource": "wool",
+      "number": 11
+    },
+    {
+      "position": "r2c1",
+      "terrain": "mountains",
+      "resource": "ore",
+      "number": 10
+    },
+    {
+      "position": "r2c2",
+      "terrain": "forest",
+      "resource": "lumber",
+      "number": 5
+    },
+    {
+      "position": "r2c3",
+      "terrain": "fields",
+      "resource": "grain",
+      "number": 5
+    },
+    {
+      "position": "r2c4",
+      "terrain": "pasture",
+      "resource": "wool",
+      "number": 6
+    },
+    {
+      "position": "r3c1",
+      "terrain": "mountains",
+      "resource": "ore",
+      "number": 9
+    },
+    {
+      "position": "r3c2",
+      "terrain": "hills",
+      "resource": "brick",
+      "number": 12
+    },
+    {
+      "position": "r3c3",
+      "terrain": "forest",
+      "resource": "lumber",
+      "number": 9
+    },
+    {
+      "position": "r3c4",
+      "terrain": "fields",
+      "resource": "grain",
+      "number": 8
+    },
+    {
+      "position": "r3c5",
+      "terrain": "fields",
+      "resource": "grain",
+      "number": 6
+    },
+    {
+      "position": "r4c1",
+      "terrain": "mountains",
+      "resource": "ore",
+      "number": 8
+    },
+    {
+      "position": "r4c2",
+      "terrain": "hills",
+      "resource": "brick",
+      "number": 11
+    },
+    {
+      "position": "r4c3",
+      "terrain": "desert",
+      "resource": "none",
+      "number": null
+    },
+    {
+      "position": "r4c4",
+      "terrain": "forest",
+      "resource": "lumber",
+      "number": 2
+    },
+    {
+      "position": "r5c1",
+      "terrain": "hills",
+      "resource": "brick",
+      "number": 3
+    },
+    {
+      "position": "r5c2",
+      "terrain": "forest",
+      "resource": "lumber",
+      "number": 4
+    },
+    {
+      "position": "r5c3",
+      "terrain": "fields",
+      "resource": "grain",
+      "number": 4
+    }
+  ],
+  "ports": [
+    {
+      "position": "top",
+      "ratio": 3,
+      "resource": null
+    },
+    {
+      "position": "top-right",
+      "ratio": 2,
+      "resource": "ore"
+    },
+    {
+      "position": "right",
+      "ratio": 2,
+      "resource": "wool"
+    },
+    {
+      "position": "bottom-right",
+      "ratio": 2,
+      "resource": "brick"
+    },
+    {
+      "position": "bottom",
+      "ratio": 3,
+      "resource": null
+    },
+    {
+      "position": "bottom-left",
+      "ratio": 3,
+      "resource": null
+    },
+    {
+      "position": "left",
+      "ratio": 2,
+      "resource": "grain"
+    },
+    {
+      "position": "top-left",
+      "ratio": 2,
+      "resource": "lumber"
+    }
+  ]
+}

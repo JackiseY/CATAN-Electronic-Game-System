@@ -5,3 +5,23 @@ managed_components/
 .dist/
 sdkconfig.old
 .DS_Store
+
+# Credentials and local signing material (examples are public documentation).
+.env
+.env.*
+!.env.example
+*.local.json
+*.local.xcconfig
+*.p8
+*.p12
+*.pem
+*.mobileprovision
+*.ipa
+*.xcarchive/
+# Host caches, generated outputs and scratch/backup files.
+.venv/
+__pycache__/
+*.py[cod]
+*.log
+*.before-fix
+/PY

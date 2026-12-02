@@ -1,0 +1,31 @@
+.build/
+Vendor/
+DerivedData/
+*.xcuserstate
+xcuserdata/
+.DS_Store
+~$*
+Resources/GeminiConfig.local.json
+
+# Generated project preserves each developer's local signing choices.
+BoardRecognition.xcodeproj/
+.venv/
+__pycache__/
+*.py[cod]
+.env
+.env.*
+!.env.example
+*.local.json
+*.local.xcconfig
+*.p12
+*.p8
+*.mobileprovision
+*.ipa
+*.xcarchive/
+# Planning documents and generated historical diagnostics are not release source.
+Plan/
+~$*
+
+# Redundant artwork working copy and historical local parity output.
+/logo.jpeg
+/Tests/native_parity_results.json

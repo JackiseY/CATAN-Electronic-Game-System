@@ -1,3 +1,4 @@
+#include <assert.h>
 #include <stdio.h>
 #include <stdint.h>
 #include <stdbool.h>
@@ -11,7 +12,9 @@
 
 #include "uart_link.h"
 #include "audio.h"
+#include "driver/gpio.h"
 #include "nfc.h"
+#include "nfc_card_filter.h"
 #include "sd_card.h"
 
 static const char *TAG = "CATAN_WROOM";
@@ -33,26 +36,58 @@ extern const uint8_t error_end[]
     asm("_binary_error_raw_end");
 
 
-static bool is_player_1(
-    const uint8_t *uid,
-    uint8_t uid_length
-)
-{
-    return (
-        uid_length == 4 &&
-        uid[0] == 0xB3 &&
-        uid[1] == 0xC9 &&
-        uid[2] == 0xB6 &&
-        uid[3] == 0x1D
-    );
+#include "freertos/queue.h"
+#include "store_link.h"
+#include "boards.h"
+static QueueHandle_t sounds;
+#define CLIP(n) extern const uint8_t n##_s[] asm("_binary_" #n "_raw_start"), n##_e[] asm("_binary_" #n "_raw_end")
+CLIP(dice_louder);CLIP(build);CLIP(robber);
+static const uint8_t *starts[]={dice_louder_s,build_s,robber_s,ka_ching_start,ka_ching_start,error_start};
+static const uint8_t *ends[]={dice_louder_e,build_e,robber_e,ka_ching_end,ka_ching_end,error_end};
+// Momentary BOOT press after startup auditions the same dice clip without the S3.
+static void speaker_button(void *unused){
+ gpio_config_t cfg={.pin_bit_mask=1ULL<<GPIO_NUM_0,.mode=GPIO_MODE_INPUT,.pull_up_en=GPIO_PULLUP_ENABLE,.intr_type=GPIO_INTR_DISABLE};
+ if(gpio_config(&cfg)!=ESP_OK){vTaskDelete(NULL);return;}
+ int armed=0,stable=0,prev=-1;
+ for(;;){int level=gpio_get_level(GPIO_NUM_0);
+  stable=(level==prev)?(stable<4?stable+1:4):0;prev=level;
+  if(stable==3){if(level)armed=1;else if(armed){int cue=0;armed=0;ESP_LOGI(TAG,"Local dice test");xQueueSend(sounds,&cue,0);}}
+  vTaskDelay(pdMS_TO_TICKS(20));}
 }
-
-
-// Only NFC/controller code changes player identity. UI actions are intents.
-static atomic_int current_player;
-static atomic_bool last_nfc_unknown;
+static void audio_worker(void *arg){int i;for(;;)if(xQueueReceive(sounds,&i,portMAX_DELAY))play_sound(starts[i],ends[i]);}
 // 0 = checking, 1 = mounted and read/write verified, -1 = unavailable.
 static atomic_int sd_state;
+static atomic_bool reader_offline = true;
+
+// Temporary fault-isolation telemetry. No UIDs are logged and no scan, binding,
+// retry or debounce policy is changed. A separate task can report a blocked scan.
+enum { NFC_DIAG_START, NFC_DIAG_INIT, NFC_DIAG_SCAN, NFC_DIAG_FILTER,
+       NFC_DIAG_FORWARD, NFC_DIAG_HEALTH, NFC_DIAG_IDLE };
+static atomic_uint nfc_diag_stage, nfc_diag_since;
+static atomic_uint nfc_diag_loops, nfc_diag_reads, nfc_diag_emitted;
+static atomic_uint nfc_diag_suppressed, nfc_diag_misses, nfc_diag_health;
+static atomic_uint nfc_diag_s3_polls;
+static void nfc_diag_at(unsigned stage)
+{
+    atomic_store(&nfc_diag_since, (unsigned)xTaskGetTickCount());
+    atomic_store(&nfc_diag_stage, stage);
+}
+static void nfc_diag_task(void *arg)
+{
+    (void)arg;
+    static const char *const stages[] = {"start", "init", "scan", "filter", "forward", "health", "idle"};
+    for (;;) {
+        vTaskDelay(pdMS_TO_TICKS(5000));
+        unsigned stage = atomic_load(&nfc_diag_stage);
+        unsigned age = ((unsigned)xTaskGetTickCount() - atomic_load(&nfc_diag_since)) * portTICK_PERIOD_MS;
+        ESP_LOGI(TAG, "NFC_DIAG stage=%s age_ms=%u loops=%u reads=%u sent=%u suppressed=%u misses=%u health=%u s3_polls=%u offline=%d",
+                 stage < sizeof(stages)/sizeof(stages[0]) ? stages[stage] : "invalid",
+                 age, atomic_load(&nfc_diag_loops), atomic_load(&nfc_diag_reads),
+                 atomic_load(&nfc_diag_emitted), atomic_load(&nfc_diag_suppressed),
+                 atomic_load(&nfc_diag_misses), atomic_load(&nfc_diag_health),
+                 atomic_load(&nfc_diag_s3_polls), atomic_load(&reader_offline));
+    }
+}
 
 #define SD_READY_POLL_MS 750
 #define SD_RETRY_MS 1500
@@ -127,24 +162,16 @@ static void uart_receive_task(void *arg)
         if (uart_link_read_line(line, sizeof(line), 100) <= 0) {
             continue;
         }
-        ESP_LOGI(TAG, "S3 -> WROOM: %s", line);
         if (strcmp(line, "S3:READY") == 0) {
+            atomic_fetch_add(&nfc_diag_s3_polls, 1);
             uart_link_send("WROOM:READY\n");
+            uart_link_send(atomic_load(&reader_offline)?"NFC:OFFLINE\n":"NFC:READY\n");
             uart_link_send(sd_status_message());
-            if (atomic_load(&current_player) == 1) {
-                uart_link_send("PLAYER:1\n");
-            }
-            if (atomic_load(&last_nfc_unknown)) {
-                uart_link_send("NFC:UNKNOWN\n");
-            }
-        } else if (strcmp(line, "ACTION:START") == 0 ||
-                   strcmp(line, "ACTION:BACK") == 0) {
-            ESP_LOGI(TAG, "Touchscreen navigation intent: %s", line);
-            // Future game logic belongs here on WROOM. Navigation alone
-            // does not change resources, player identity, or game state.
-        } else {
-            ESP_LOGW(TAG, "Ignoring unsupported S3 message");
-        }
+        } else if(!strncmp(line,"SOUND:",6)){
+            static unsigned session,seq;unsigned a,b;char cue[16];if(sscanf(line+6,"%x:%u:%15s",&a,&b,cue)!=3||(a==session&&b<=seq))continue;
+            session=a;seq=b;const char* names[]={"DICE","BUILD","ROBBER","SCAN","TRADE","ERROR"};
+            for(int i=0;i<6;i++)if(!strcmp(cue,names[i])){ESP_LOGI(TAG,"Cue %s (seq %u)",cue,b);if(!xQueueSend(sounds,&i,0))ESP_LOGW(TAG,"Audio queue full");break;}
+        } else if(!board_uart_request(line)) store_line(line);
     }
 }
 
@@ -154,11 +181,8 @@ void app_main(void)
 
     audio_init();
 
-    if (!nfc_init()) {
-        ESP_LOGE(TAG, "NFC initialization failed");
-        return;
-    }
-
+    sounds=xQueueCreate(16,sizeof(int));
+    assert(sounds);xTaskCreate(audio_worker,"sound",3072,NULL,4,NULL);
     uart_link_init();
     if (xTaskCreate(uart_receive_task, "uart_receive", 4096, NULL, 5, NULL) != pdPASS) {
         ESP_LOGE(TAG, "Unable to create UART receive task");
@@ -178,61 +202,90 @@ void app_main(void)
         ESP_LOGE(TAG, "SD monitor unavailable: %s", esp_err_to_name(sd_err));
     }
 
-    ESP_LOGI(TAG, "Audio ready");
+    board_ble_start();
+    ESP_LOGI(TAG,"Audio v3 ready: tap BOOT for local dice test");
+    xTaskCreate(speaker_button,"speaker_btn",3072,NULL,3,NULL);
     ESP_LOGI(TAG, "Waiting for NFC fob");
 
-    uint8_t uid[7];
-    uint8_t uid_length = 0;
+    if (xTaskCreate(nfc_diag_task, "nfc_diag", 3072, NULL, 2, NULL) != pdPASS) {
+        ESP_ERROR_CHECK(ESP_ERR_NO_MEM);
+    }
 
-    while (1)
-    {
-        // debuging the sound Oct08:
-        ESP_LOGI(TAG, "NFC_DEBUG: scan starting");
-        bool card_found = nfc_read_uid(uid, &uid_length, 500);
-        ESP_LOGI(TAG, "NFC_DEBUG: scan returned %d", card_found);
-
-        if (card_found)
-        // if (nfc_read_uid(uid, &uid_length, 500))
-        {
-            printf("UID: ");
-
-            for (uint8_t i = 0; i < uid_length; i++) {
-                printf("%02X ", uid[i]);
+    // Reader recovery runs independently of SD/BLE/audio. A missing card is
+    // normal; a failed firmware-version query means transport needs recovery.
+    uint8_t uid[7], n;
+    bool reader_ready = false;
+    nfc_card_filter_t card_filter = {0};
+    TickType_t health_at = 0;
+    unsigned scan_failures = 0;
+    for (;;) {
+        atomic_fetch_add(&nfc_diag_loops, 1);
+        if (!reader_ready) {
+            nfc_diag_at(NFC_DIAG_INIT);
+            atomic_store(&reader_offline, true);
+            uart_link_send("NFC:OFFLINE\n");
+            if (!nfc_init()) {
+                vTaskDelay(pdMS_TO_TICKS(3000));
+                continue;
             }
-
-            printf("\n");
-
-            if (is_player_1(uid, uid_length))
-            {
-                ESP_LOGI(TAG, "Player 1 detected");
-                atomic_store(&current_player, 1);
-                atomic_store(&last_nfc_unknown, false);
-                uart_link_send("PLAYER:1\n");
-
-                play_sound(
-                    ka_ching_start,
-                    ka_ching_end
-                );
-            }
-            else
-            {
-                ESP_LOGW(TAG, "Unknown NFC fob");
-                atomic_store(&last_nfc_unknown, true);
-                uart_link_send("NFC:UNKNOWN\n");
-
-                play_sound(
-                    error_start,
-                    error_end
-                );
-            }
-
-            /*
-             * Prevent continuous scans while the same
-             * fob remains on the reader.
-             */
-            vTaskDelay(pdMS_TO_TICKS(1500));
+            reader_ready = true;
+            memset(&card_filter, 0, sizeof card_filter);
+            health_at = xTaskGetTickCount();
+            scan_failures = 0;
+            // Initialization alone is insufficient. Publish READY only after
+            // the scan command returns a valid card or zero-target response.
         }
-
-        vTaskDelay(pdMS_TO_TICKS(50));
+        nfc_diag_at(NFC_DIAG_SCAN);
+        nfc_scan_result_t scan = nfc_scan_uid(uid, &n, 500);
+        bool recover = nfc_scan_needs_recovery(&scan_failures, scan);
+        if (scan != NFC_SCAN_FAULT && atomic_exchange(&reader_offline, false)) {
+            uart_link_send("NFC:READY\n");
+        }
+        if (scan == NFC_SCAN_CARD) {
+            atomic_fetch_add(&nfc_diag_reads, 1);
+            nfc_diag_at(NFC_DIAG_FILTER);
+            if (nfc_card_filter_update(&card_filter, uid, n,
+                    (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS))) {
+                char line[32] = "UID:";
+                for (int i = 0; i < n; ++i) snprintf(line + 4 + 2 * i, 3, "%02X", uid[i]);
+                strcat(line, "\n");
+                ESP_LOGI(TAG, "NFC card detected (%u-byte UID); forwarding to S3", n);
+                nfc_diag_at(NFC_DIAG_FORWARD);
+                uart_link_send(line);
+                atomic_fetch_add(&nfc_diag_emitted, 1);
+            } else {
+                atomic_fetch_add(&nfc_diag_suppressed, 1);
+            }
+        } else if (scan == NFC_SCAN_EMPTY) {
+            atomic_fetch_add(&nfc_diag_misses, 1);
+            nfc_card_filter_update(&card_filter, NULL, 0,
+                (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS));
+        } else {
+            ESP_LOGW(TAG, "NFC scan fault %u/3: %s", scan_failures, nfc_last_scan_error());
+            // A failed exchange says nothing about whether a held card moved.
+            // Do not feed it into the card-removal debounce filter.
+            if (recover) {
+                atomic_store(&reader_offline, true);
+                uart_link_send("NFC:OFFLINE\n");
+                reader_ready = false;
+                nfc_diag_at(NFC_DIAG_IDLE);
+                vTaskDelay(pdMS_TO_TICKS(1500));
+                continue;
+            }
+        }
+        if (xTaskGetTickCount() - health_at >= pdMS_TO_TICKS(5000)) {
+            health_at = xTaskGetTickCount();
+            nfc_diag_at(NFC_DIAG_HEALTH);
+            bool healthy = nfc_is_responsive();
+            atomic_fetch_add(&nfc_diag_health, 1);
+            if (!healthy) {
+                ESP_LOGW(TAG, "NFC transport lost; reinitializing reader");
+                reader_ready = false;
+                atomic_store(&reader_offline, true);
+                uart_link_send("NFC:OFFLINE\n");
+            }
+        }
+        nfc_diag_at(NFC_DIAG_IDLE);
+        vTaskDelay(pdMS_TO_TICKS(30));
     }
 }

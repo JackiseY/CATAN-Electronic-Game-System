@@ -144,6 +144,7 @@ static bool pn532_i2c_exchange(pn532_t *obj, const uint8_t *cmd, uint8_t cmdlen,
                               uint16_t timeout)
 {
     obj->_i2c_response_len = 0;
+    obj->_exchange_error = "invalid argument";
     if (obj->_i2c_dev == NULL || cmd == NULL || cmdlen == 0 || cmdlen > PN532_PACKBUFFSIZ) {
         return false;
     }
@@ -158,6 +159,7 @@ static bool pn532_i2c_exchange(pn532_t *obj, const uint8_t *cmd, uint8_t cmdlen,
     }
     frame[6 + cmdlen] = (uint8_t)(0 - checksum);
     frame[7 + cmdlen] = PN532_POSTAMBLE;
+    obj->_exchange_error = "command write";
     esp_err_t err;
     for (unsigned attempt = 0; attempt < 3; ++attempt) {
         err = i2c_master_transmit(obj->_i2c_dev, frame, cmdlen + 8,
@@ -172,18 +174,22 @@ static bool pn532_i2c_exchange(pn532_t *obj, const uint8_t *cmd, uint8_t cmdlen,
         return false;
     }
 
+    obj->_exchange_error = "ACK timeout / I2C read";
     uint8_t ack[sizeof(pn532ack)];
     if (!pn532_i2c_read_frame(obj, ack, sizeof(ack), timeout)) {
         goto failed;
     }
     if (memcmp(ack, pn532ack, sizeof(ack)) != 0) {
+        obj->_exchange_error = "invalid ACK";
         ESP_LOGW(TAG, "Invalid PN532 ACK frame");
         goto failed;
     }
+    obj->_exchange_error = "response timeout / I2C read";
     uint8_t *response = obj->_i2c_response;
     if (!pn532_i2c_read_frame(obj, response, sizeof(obj->_i2c_response), timeout)) {
         goto failed;
     }
+    obj->_exchange_error = "invalid response frame";
     const size_t length = response[3];
     if (response[0] != 0 || response[1] != 0 || response[2] != 0xFF ||
         length < 2 || length + 7 > sizeof(obj->_i2c_response) ||
@@ -201,6 +207,7 @@ static bool pn532_i2c_exchange(pn532_t *obj, const uint8_t *cmd, uint8_t cmdlen,
         goto failed;
     }
     obj->_i2c_response_len = length + 7;
+    obj->_exchange_error = NULL;
     return true;
 
 failed:

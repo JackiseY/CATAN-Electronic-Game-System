@@ -7,6 +7,7 @@
 #include <unistd.h>
 
 #include "driver/spi_common.h"
+#include "driver/sdspi_host.h"
 #include "esp_log.h"
 #include "esp_vfs_fat.h"
 #include "freertos/FreeRTOS.h"
@@ -18,8 +19,8 @@
 #define SD_CLK_GPIO 18
 #define SD_CS_GPIO 5
 #define SD_MOUNT_POINT "/sdcard"
-#define SD_PROBE_A "catan_sd_probe_a.bin"
-#define SD_PROBE_B "catan_sd_probe_b.bin"
+#define SD_PROBE_A "PROBEA.BIN"
+#define SD_PROBE_B "PROBEB.BIN"
 
 static const char *TAG = "CATAN_SD";
 static sdmmc_card_t *card;
@@ -146,7 +147,18 @@ static esp_err_t sd_check_media_unlocked(void)
     if (!mounted || card == NULL) {
         return ESP_ERR_INVALID_STATE;
     }
-    return sdmmc_get_status(card);
+    esp_err_t err = sdmmc_get_status(card);
+    if (err != ESP_OK) {
+        return err;
+    }
+    // SPI CMD13 alone can appear successful with an electrically absent card.
+    // Read a real sector directly (no FAT cache, no writes) to require a data
+    // token and CRC-checked transfer before reporting the media as present.
+    uint32_t sector[512 / sizeof(uint32_t)];
+    if (card->csd.sector_size != sizeof(sector)) {
+        return ESP_ERR_NOT_SUPPORTED;
+    }
+    return sdmmc_read_sectors(card, sector, 0, 1);
 }
 
 static esp_err_t sd_unmount_unlocked(void)

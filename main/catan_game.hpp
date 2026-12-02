@@ -1,5 +1,5 @@
 #pragma once
-// Portable prototype rules engine. No LVGL, NFC or filesystem dependencies.
+// Portable base-game rules engine. No LVGL, NFC or filesystem dependencies.
 #include <array>
 #include <vector>
 #include <string>
@@ -12,8 +12,14 @@
 namespace catan_game {
 using Hand = std::array<int,5>;
 static const char* const resource[] = {"Brick","Lumber","Wool","Grain","Ore"};
+// Board labels use the app's terrain names; hands/trades use produced resources.
+// Wire terrain 5 (Desert) becomes resource -1 on import and produces nothing.
+inline const char* terrainName(int res) {
+ static const char* const names[] = {"Hills","Forest","Pasture","Fields","Mountains"};
+ return res == -1 ? "Desert" : res >= 0 && res < 5 ? names[res] : "Unknown";
+}
 static const char* const cardName[] = {"Knight","Road Building","Year of Plenty","Monopoly","Victory Point"};
-enum class Phase { Registration, Order, Settlement, SetupRoad, Handoff, Roll, Actions, Discard, Robber, Victim, FreeRoad };
+enum class Phase { Registration, Order, Settlement, SetupRoad, Handoff, Roll, Actions, Discard, Robber, Victim, FreeRoad, Finished };
 struct Vertex { int x,y,owner=-1,level=0,port=-2; std::vector<int> hexes,edges; };
 struct Edge { int a,b,owner=-1; };
 struct Hex { int x,y,res,number; std::array<int,6> v; };
@@ -28,8 +34,10 @@ struct Game {
  std::vector<int> deck; std::mt19937 rng;
  Phase phase=Phase::Registration, resume=Phase::Actions;
  int active=0, setupStep=0, setupVertex=-1, turn=1, robber=9, d1=0,d2=0,freeRoads=0;
+ std::array<int,72> harbors{}; // Per coast edge: -2 none, -1 generic, 0..4 resource.
+ int winner=-1;
  int longest=-1,army=-1; bool devPlayed=false; std::string error;
- explicit Game(uint32_t seed=1):rng(seed) { makeBoard(); makeDeck(); }
+ explicit Game(uint32_t seed=1):rng(seed) { harbors.fill(-2); makeBoard(); makeDeck(); }
  bool fail(const std::string& s) { error=s; return false; }
  void note(int who,const std::string& s) {
   auto& h=p[who].history; h.push_back(s); if(h.size()>40)h.erase(h.begin());
@@ -38,7 +46,7 @@ struct Game {
   p[who].hand[r]+=n; p[who].pending[r]+=n;
   note(who,std::string(reason)+": "+(n>=0?"+":"")+std::to_string(n)+" "+resource[r]);
  }
- int total(const Hand& h)const {return std::accumulate(h.begin(),h.end(),0);}
+ static int total(const Hand& h) {return std::accumulate(h.begin(),h.end(),0);}
  int count()const {int n=0; for(auto& a:p)n+=a.enabled; return n;}
  int die(){return std::uniform_int_distribution<int>(1,6)(rng);}
  void makeDeck(){ for(int k=0;k<5;k++)for(int n=0;n<(k==0?14:k==4?5:2);n++)deck.push_back(k); std::shuffle(deck.begin(),deck.end(),rng); }
@@ -61,21 +69,88 @@ struct Game {
    }
    hexes.push_back(h);
   }
-  // Nine sample harbors on disjoint coast edges; this is NOT a scanned board.
+  const int ports[9]={-1,0,-1,1,2,-1,3,4,-1};
+  auto coast=coastEdges();
+  for(int k=0;k<9;k++)harbors[coast[k*coast.size()/9]]=ports[k];
+  syncHarbors();
+ }
+ // Order coast edges around the island, for both the editor and validation.
+ std::vector<int> coastEdges()const {
   std::vector<int> coast;
   for(int e=0;e<(int)edges.size();e++){
-   int shared=0; for(int h:vertices[edges[e].a].hexes)
+   int shared=0;for(int h:vertices[edges[e].a].hexes)
     if(std::find(vertices[edges[e].b].hexes.begin(),vertices[edges[e].b].hexes.end(),h)!=vertices[edges[e].b].hexes.end())shared++;
    if(shared==1)coast.push_back(e);
   }
-  std::sort(coast.begin(),coast.end(),[&](int a,int b){
-   auto A=edges[a],B=edges[b]; return std::atan2(vertices[A.a].y+vertices[A.b].y,vertices[A.a].x+vertices[A.b].x)<std::atan2(vertices[B.a].y+vertices[B.b].y,vertices[B.a].x+vertices[B.b].x);
-  });
-  const int ports[9]={-1,0,-1,1,2,-1,3,4,-1};
-  for(int k=0;k<9;k++){auto e=edges[coast[k*coast.size()/9]];vertices[e.a].port=vertices[e.b].port=ports[k];}
+  std::sort(coast.begin(),coast.end(),[&](int a,int b){auto A=edges[a],B=edges[b];
+   return std::atan2(vertices[A.a].y+vertices[A.b].y,vertices[A.a].x+vertices[A.b].x)<std::atan2(vertices[B.a].y+vertices[B.b].y,vertices[B.a].x+vertices[B.b].x);});
+  return coast;
  }
+ void syncHarbors(){
+  for(auto& v:vertices)v.port=-2;
+  for(int e=0;e<(int)edges.size();e++)if(harbors[e]!=-2){auto a=edges[e];vertices[a.a].port=vertices[a.b].port=harbors[e];}
+ }
+ void clearHarbors(){harbors.fill(-2);syncHarbors();}
+ int harborCount()const {return std::count_if(harbors.begin(),harbors.end(),[](int r){return r!=-2;});}
+ bool harborLayoutValid()const {
+  auto coast=coastEdges();std::array<bool,54> used{};int types[6]={};
+  for(int e=0;e<72;e++){
+   int r=harbors[e];if(r==-2)continue;
+   if(r< -1||r>4||std::find(coast.begin(),coast.end(),e)==coast.end())return false;
+   auto a=edges[e];if(used[a.a]||used[a.b])return false;
+   used[a.a]=used[a.b]=true;if(++types[r+1]>(r==-1?4:1))return false;
+  }return true;
+ }
+ bool setHarbor(int edge,int type){
+  if(phase!=Phase::Registration||edge<0||edge>=72||type< -2||type>4)return fail("Harbors can only be set before play on a coastal edge.");
+  auto coast=coastEdges();if(std::find(coast.begin(),coast.end(),edge)==coast.end())return fail("Choose a coastal edge.");
+  int old=harbors[edge];harbors[edge]=type;
+  if(!harborLayoutValid()){harbors[edge]=old;return fail("Use four generic and one of each resource harbor, without shared vertices.");}
+  syncHarbors();return true;
+ }
+ // Longest Road is an edge-simple trail, not a sum of all branches. A loop
+ // may revisit a vertex, but an opponent's building stops traversal there.
+ int roadTrail(int who,int v,std::array<bool,72>& used,bool arrived)const {
+  if(arrived&&vertices[v].owner>=0&&vertices[v].owner!=who)return 0;
+  int best=0;
+  for(int e:vertices[v].edges)if(edges[e].owner==who&&!used[e]){
+   used[e]=true;int next=edges[e].a==v?edges[e].b:edges[e].a;
+   best=std::max(best,1+roadTrail(who,next,used,true));used[e]=false;
+  }return best;
+ }
+ int longestRoad(int who)const {
+  if(who<0||who>=4||!p[who].enabled)return 0;
+  std::array<bool,72> used{};int best=0;
+  for(int v=0;v<(int)vertices.size();v++)best=std::max(best,roadTrail(who,v,used,false));
+  return best;
+ }
+ static int awardHolder(const std::array<int,4>& values,int holder,int minimum){
+  int best=*std::max_element(values.begin(),values.end());if(best<minimum)return -1;
+  if(holder>=0&&holder<4&&values[holder]==best)return holder;
+  int result=-1;for(int i=0;i<4;i++)if(values[i]==best){if(result>=0)return -1;result=i;}return result;
+ }
+ void updateAwards(){
+  std::array<int,4> lengths{},knights{};
+  for(int i=0;i<4;i++)if(p[i].enabled){lengths[i]=longestRoad(i);knights[i]=p[i].knights;}
+  longest=awardHolder(lengths,longest,5);army=awardHolder(knights,army,3);
+ }
+ int publicPoints(int who)const {return pieces(who,1)+2*pieces(who,2)+(longest==who?2:0)+(army==who?2:0);}
+ int points(int who)const {return publicPoints(who)+p[who].cards[4]+p[who].fresh[4];}
+ // Only the active player wins, including newly bought VP cards. Handoff
+ // waits for that player's NFC acknowledgment before revealing hidden cards.
+ bool checkVictory(){
+  if(phase==Phase::Finished)return true;
+  if(phase==Phase::Registration||phase==Phase::Order||phase==Phase::Settlement||phase==Phase::SetupRoad||phase==Phase::Handoff)return false;
+  if(active>=0&&active<4&&p[active].enabled&&points(active)>=10){winner=active;phase=Phase::Finished;return true;}
+  return false;
+ }
+
  bool start(){
+  if(phase!=Phase::Registration)return fail("A game is already in progress.");
+  if(!harborLayoutValid()||(harborCount()!=0&&harborCount()!=9))return fail("Finish all nine harbors, or explicitly clear them for a no-harbor game.");
   if(count()<3||count()>4)return fail("Select at least 3 players (maximum 4).");
+  // A new game starts with the robber on the desert, regardless of a scanned mid-game position.
+  for(int h=0;h<19;h++)if(hexes[h].res==-1)robber=h;
   contenders.clear(); for(int i=0;i<4;i++)if(p[i].enabled)contenders.push_back(i);
   orderRoll.fill(0); phase=Phase::Order; return true;
  }
@@ -84,7 +159,7 @@ struct Game {
   d1=die();d2=die();orderRoll[who]=d1+d2;return true;
  }
  bool finishOrder(){
-  if(phase!=Phase::Order)return fail("Not choosing order.");
+  if(phase!=Phase::Order||contenders.empty())return fail("Not choosing order.");
   int hi=0;for(int i:contenders){if(!orderRoll[i])return fail("Each listed player must roll.");hi=std::max(hi,orderRoll[i]);}
   std::vector<int> ties;for(int i:contenders)if(orderRoll[i]==hi)ties.push_back(i);
   if(ties.size()>1){contenders=ties;orderRoll.fill(0);return fail("Highest roll tied. Only tied players roll again.");}
@@ -132,11 +207,12 @@ struct Game {
    if(setupStep==2*n){active=order[0];phase=Phase::Handoff;}
    else {active=order[setupStep<n?setupStep:2*n-1-setupStep];phase=Phase::Settlement;}
   }else if(phase==Phase::FreeRoad){freeRoads--; finishFreeRoadIfNeeded();}
+  updateAwards();checkVictory();
   return true;
  }
  bool anyRoad()const {for(int e=0;e<(int)edges.size();e++)if(roadLegal(e))return true;return false;}
  void finishFreeRoadIfNeeded(){if(freeRoads<=0||!anyRoad()){freeRoads=0;phase=resume;}}
- bool acknowledge(){if(phase!=Phase::Handoff)return fail("No turn handoff pending.");p[active].pending.fill(0);phase=Phase::Roll;return true;}
+ bool acknowledge(){if(phase!=Phase::Handoff)return fail("No turn handoff pending.");p[active].pending.fill(0);phase=Phase::Roll;checkVictory();return true;}
  void produce(int sum){
   std::array<Hand,4> need{};
   for(int h=0;h<(int)hexes.size();h++)if(h!=robber&&hexes[h].res>=0&&hexes[h].number==sum)
@@ -183,7 +259,7 @@ struct Game {
   int cost=rate(give)*batches;if(p[active].hand[give]<cost||bank[take]<batches)return fail("Player or bank has insufficient resources.");
   change(active,give,-cost,"Bank trade");bank[give]+=cost;change(active,take,batches,"Bank trade");bank[take]-=batches;return true;
  }
- bool buyCard(){Hand cost{{0,0,1,1,1}};if(phase!=Phase::Actions||deck.empty()||!affordable(cost))return fail("Need wool, grain, ore and an available development card.");pay(cost);int k=deck.back();deck.pop_back();p[active].fresh[k]++;note(active,std::string("SIM development draw: ")+cardName[k]);return true;}
+ bool buyCard(){Hand cost{{0,0,1,1,1}};if(phase!=Phase::Actions||deck.empty()||!affordable(cost))return fail("Need wool, grain, ore and an available development card.");pay(cost);int k=deck.back();deck.pop_back();p[active].fresh[k]++;note(active,std::string("Development draw: ")+cardName[k]);checkVictory();return true;}
  bool playCard(int k,int r1=0,int r2=0){
   if((phase!=Phase::Actions&&phase!=Phase::Roll)||k<0||k>=4||devPlayed||p[active].cards[k]<=0)return fail("Play one older development card per turn. New cards must wait.");
   if((k==2||k==3)&&(r1<0||r1>=5||r2<0||r2>=5))return fail("Choose a resource.");
@@ -195,10 +271,13 @@ struct Game {
   if(k==1){freeRoads=std::min(2,15-roads(active));phase=Phase::FreeRoad;}
   if(k==2){for(int r:{r1,r2}){bank[r]--;change(active,r,1,"Year of Plenty");}}
   if(k==3){for(int i=0;i<4;i++)if(i!=active&&p[i].hand[r1]){int n=p[i].hand[r1];change(i,r1,-n,"Monopoly");change(active,r1,n,"Monopoly");}}
+  updateAwards();checkVictory();
   return true;
  }
  bool endTurn(){
   if(phase!=Phase::Actions)return fail("Complete the roll and all mandatory actions first.");
+  if(order.empty()||std::find(order.begin(),order.end(),active)==order.end())return fail("Invalid turn order; cannot advance.");
+  if(checkVictory())return true;
   for(int k=0;k<5;k++){p[active].cards[k]+=p[active].fresh[k];p[active].fresh[k]=0;}
   auto it=std::find(order.begin(),order.end(),active);active=order[(it-order.begin()+1)%order.size()];turn++;devPlayed=false;phase=Phase::Handoff;return true;
  }

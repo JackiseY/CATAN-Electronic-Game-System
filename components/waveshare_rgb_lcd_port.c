@@ -9,6 +9,7 @@
 #include "esp_lcd_panel_io.h"
 #include "esp_lcd_touch_gt911.h"
 #include "esp_log.h"
+#include "esp_idf_version.h"
 #include "esp_rom_sys.h"
 
 static const char *TAG = "lcd_port";
@@ -196,8 +197,12 @@ esp_err_t waveshare_esp32_s3_rgb_lcd_init(esp_lv_adapter_tear_avoid_mode_t tear_
             },
         },
         .data_width = EXAMPLE_RGB_DATA_WIDTH,
+#if ESP_IDF_VERSION_MAJOR >= 6
         .in_color_format = LCD_COLOR_FMT_RGB565,
         .out_color_format = LCD_COLOR_FMT_RGB565,
+#else
+        .bits_per_pixel = 16,
+#endif
         .num_fbs = num_fbs,
         .bounce_buffer_size_px = EXAMPLE_RGB_BOUNCE_BUFFER_SIZE,
         .dma_burst_size = 64,

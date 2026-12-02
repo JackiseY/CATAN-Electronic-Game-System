@@ -133,6 +133,7 @@ extern "C"
     typedef struct
     {
         bool _use_i2c;
+        const char *_exchange_error; // Static diagnostic label for the last I2C exchange.
         i2c_master_bus_handle_t _i2c_bus;
         i2c_master_dev_handle_t _i2c_dev;
         uint8_t _i2c_response[PN532_PACKBUFFSIZ];
