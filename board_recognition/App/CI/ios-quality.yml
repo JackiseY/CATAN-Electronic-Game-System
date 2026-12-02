@@ -10,14 +10,20 @@ permissions:
   contents: read
 jobs:
   contracts:
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 15
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
     defaults:
       run:
         shell: bash
         working-directory: board_recognition/App
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Selected toolchain
+        run: |
+          xcodebuild -version
+          xcrun swift --version
       - name: Public source and credential checks
         run: |
           python3 Scripts/public_preflight.py

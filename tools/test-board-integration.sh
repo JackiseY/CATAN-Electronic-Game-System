@@ -10,11 +10,12 @@ if [[ ! -f "$cjson_dir/cJSON.c" ]]; then
 fi
 test_dir="$(mktemp -d "${TMPDIR:-/tmp}/catan-board-tests.XXXXXX")"
 trap 'rm -rf "$test_dir"' EXIT
-cc -std=c11 -fsanitize=address,undefined -I tests/stubs -I wroom_firmware/main   -I "$cjson_dir" tests/board_json.c wroom_firmware/main/board_config.c   wroom_firmware/main/board_storage.c "$cjson_dir/cJSON.c" -o "$test_dir/board-json"
+# Linux requires explicit libm for the production JSON parser's floor() calls.
+cc -std=c11 -fsanitize=address,undefined -I tests/stubs -I wroom_firmware/main   -I "$cjson_dir" tests/board_json.c wroom_firmware/main/board_config.c   wroom_firmware/main/board_storage.c "$cjson_dir/cJSON.c" -o "$test_dir/board-json" -lm
 "$test_dir/board-json" "$test_dir/board.json"
 cc -std=c11 -fsanitize=address,undefined -I "$cjson_dir" -c wroom_firmware/main/board_config.c -o "$test_dir/board-config.o"
 cc -std=c11 -fsanitize=address,undefined -I "$cjson_dir" -c "$cjson_dir/cJSON.c" -o "$test_dir/cjson.o"
-c++ -std=c++17 -fsanitize=address,undefined tests/board_import.cpp "$test_dir/board-config.o" "$test_dir/cjson.o" -o "$test_dir/board-import"
+c++ -std=c++17 -fsanitize=address,undefined tests/board_import.cpp "$test_dir/board-config.o" "$test_dir/cjson.o" -o "$test_dir/board-import" -lm
 "$test_dir/board-import" "$test_dir/board.json"
 c++ -std=c++17 -fsanitize=address,undefined tests/checkpoint.cpp -o "$test_dir/checkpoint"
 "$test_dir/checkpoint"
