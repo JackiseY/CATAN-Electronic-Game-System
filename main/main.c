@@ -10,6 +10,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "uart_link.h"
+#include "uart_ui_dispatch.h"
 
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -37,12 +38,7 @@ static void uart_receive_task(void *arg)
         int length = uart_link_read_line(line, sizeof(line), 100);
         if (length > 0) {
 
-            if (strcmp(line, "WROOM:READY") == 0 ||
-                strncmp(line,"BOARDV1:",8)==0 || strncmp(line,"UID:",4)==0 || strncmp(line,"SAVE:",5)==0 || strncmp(line,"LOAD:",5)==0 || strcmp(line,"NFC:OFFLINE")==0 || strcmp(line,"NFC:READY")==0 ||
-                strcmp(line, "NFC:UNKNOWN") == 0 ||
-                strcmp(line, "SD:CHECKING") == 0 ||
-                strcmp(line, "SD:READY") == 0 ||
-                strcmp(line, "SD:ERROR") == 0) {
+            if (catan_uart_is_ui_message(line)) {
                 ESP_ERROR_CHECK(esp_lv_adapter_lock(-1));
                 catan_ui_set_status(line);
                 esp_lv_adapter_unlock();

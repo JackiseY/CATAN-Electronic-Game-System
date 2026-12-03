@@ -37,3 +37,13 @@ c++ -std=c++17 -fsanitize=address,undefined -I tests/registry_stubs tests/player
 # Portable rules and complete, validated checkpoints; no serial devices touched.
 c++ -std=c++17 -fsanitize=address,undefined tests/game_rules.cpp -o "$test_dir/game-rules"
 "$test_dir/game-rules"
+
+# Additive checkoff scenarios and diagnostic-only audio replay parser.
+c++ -std=c++17 -fsanitize=address,undefined tests/checkoff.cpp -o "$test_dir/checkoff"
+"$test_dir/checkoff"
+cc -std=c11 -fsanitize=address,undefined tests/checkoff_audio.c -o "$test_dir/checkoff-audio"
+"$test_dir/checkoff-audio"
+
+# Prepared playable-demo states and actual production-rule outcomes.
+c++ -std=c++17 -fsanitize=address,undefined tests/demo_fixtures.cpp -o "$test_dir/demo-fixtures"
+"$test_dir/demo-fixtures"

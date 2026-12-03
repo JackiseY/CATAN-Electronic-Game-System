@@ -11,6 +11,9 @@
 #include "board_import.hpp"
 #include "player_registry.hpp"
 #include "uart_link.h"
+#include "demo_scenarios.hpp"
+#include "../wroom_firmware/main/nfc_card_filter.h"
+extern "C" void catan_ui_set_status(const char* status);
 #ifdef ESP_PLATFORM
 #include "esp_random.h"
 #endif
@@ -23,11 +26,12 @@ constexpr unsigned MUTED=0xD9BCA9, BORDER=0xA25649, PANEL=0x70202A;
 constexpr int WIDTH=800, HEIGHT=480;
 
 constexpr unsigned COLORS[4]={0xEF6461,0x55B6FF,0xFAFAFA,0xF7AE46};
-enum class Page { Welcome,Board,Players,CardSetup,Order,Place,Gate,Changes,Home,Trade,Bank,Build,Cards,Account,Awards,Discard,Robber,Victim,Confirm,Storage,Rolling,Harbors,Finished,Exit };
+enum class Page { Welcome,Board,Players,CardSetup,Order,Place,Gate,Changes,Home,Trade,Bank,Build,Cards,Account,Awards,Discard,Robber,Victim,Confirm,Storage,Rolling,Harbors,Finished,Exit,TestMenu,TestCase,TestOutcome };
 Page cancelPage=Page::Home;Page page=Page::Welcome,returnPage=Page::Home;
 std::unique_ptr<Game> game;
 lv_obj_t* root=nullptr;
 lv_timer_t* idleTimer=nullptr;
+lv_timer_t* rollTimer=nullptr;
 std::deque<std::function<void()>> callbacks;
 std::deque<std::array<lv_point_precise_t,7>> lines;
 std::function<void()> confirmed;
@@ -48,6 +52,8 @@ uint32_t savedAt=0,readyAt=0;
 bool hasSave=false;bool reportedSaveError=false;
 bool redrawPending=false;
 uint32_t lastInput=0;
+bool inCheckoff();void demoMenu();void openCheckoff();void demoTick();bool demoStatus(const std::string& line);
+void demoAfterAction(const std::string&,Page);void demoInput(const std::string&);void demoSoundSent(const char*,uint32_t,const char*);bool rollForUi();void demoDecorate();
 void render();void route();void gate(int who,Page next);void go(Page next);
 Game& g(){return *game;}
 uint32_t seed(){
@@ -60,7 +66,7 @@ uint32_t seed(){
 const char* name(Page x){
  switch(x){
 #define P(x) case Page::x:return #x
- P(Welcome);P(Board);P(Players);P(CardSetup);P(Order);P(Place);P(Gate);P(Changes);P(Home);P(Trade);P(Bank);P(Build);P(Cards);P(Account);P(Awards);P(Discard);P(Robber);P(Victim);P(Confirm);P(Storage);P(Rolling);P(Harbors);P(Finished);P(Exit);
+ P(Welcome);P(Board);P(Players);P(CardSetup);P(Order);P(Place);P(Gate);P(Changes);P(Home);P(Trade);P(Bank);P(Build);P(Cards);P(Account);P(Awards);P(Discard);P(Robber);P(Victim);P(Confirm);P(Storage);P(Rolling);P(Harbors);P(Finished);P(Exit);P(TestMenu);P(TestCase);P(TestOutcome);
 #undef P
  }return "Unknown";
 }
@@ -120,6 +126,7 @@ void updateBadge(){
  if(msg!=lv_label_get_text(saveBadge))lv_label_set_text(saveBadge,msg.c_str());
 }
 void persist(bool force=false){
+ if(inCheckoff())return;
  if(!started||(!boardLoaded&&g().phase==Phase::Registration))return;
  auto data=checkpoint::encode(g(),keys);
  if(!force && data==lastImage)return;
@@ -141,13 +148,13 @@ void openExit(){
  go(Page::Exit);
 }
 void sound(const char* kind){static uint32_t session=seed(),seq=0;char cmd[64];
- snprintf(cmd,sizeof cmd,"SOUND:%08x:%u:%s\n",(unsigned)session,(unsigned)++seq,kind);uart_link_send(cmd);}
+ snprintf(cmd,sizeof cmd,"SOUND:%08x:%u:%s\n",(unsigned)session,(unsigned)++seq,kind);demoSoundSent(cmd,seq,kind);uart_link_send(cmd);}
 void refresh(){
  if(redrawPending)return;
  redrawPending=true;
  if(lv_async_call([](void*){render();redrawPending=false;},nullptr)!=LV_RESULT_OK)redrawPending=false;
 }
-void go(Page next){std::printf("[UI] %s -> %s\n",name(page),name(next));if(next!=Page::Players)enroll=-1;page=next;message.clear();lastInput=lv_tick_get();refresh();}
+void go(Page next){if(inCheckoff()&&next==Page::Welcome){demoMenu();return;}std::printf("[UI] %s -> %s\n",name(page),name(next));if(next!=Page::Players)enroll=-1;page=next;message.clear();lastInput=lv_tick_get();refresh();}
 void error(){sound("ERROR");message=g().error;std::printf("[UI] Rejected: %s\n",message.c_str());refresh();}
 lv_obj_t* text(const std::string& s,int x,int y,int w=750,unsigned color=CREAM,const lv_font_t* f=nullptr){
  auto* o=lv_label_create(root);lv_obj_set_pos(o,x,y);lv_obj_set_width(o,w);lv_label_set_text(o,s.c_str());
@@ -187,14 +194,21 @@ void chrome(){
 
 void bind(lv_obj_t* obj,lv_event_code_t code,std::function<void()> fn){
  callbacks.push_back(std::move(fn));lv_obj_add_event_cb(obj,[](lv_event_t* e){
+  std::string label;auto* target=(lv_obj_t*)lv_event_get_target(e);
+  if(lv_obj_check_type(target,&lv_button_class)&&lv_obj_get_child_count(target))label=lv_label_get_text(lv_obj_get_child(target,0));
+  demoInput(label);
   if(redrawPending)return;
+  Page prior=page;
   lastInput=lv_tick_get();
+  const bool wasCheckoff=inCheckoff();
   auto copy=*static_cast<std::function<void()>*>(lv_event_get_user_data(e));copy();
+  if(wasCheckoff||inCheckoff()){if(inCheckoff())demoAfterAction(label,prior);return;}
   if(g().phase==Phase::Finished && page!=Page::Welcome && page!=Page::Exit && page!=Page::Storage)go(Page::Finished);
   if(page!=Page::Exit)persist();
  },code,&callbacks.back());
 }
 lv_obj_t* button(const std::string& s,int x,int y,int w,std::function<void()> fn,bool enabled=true,int h=52){
+ if(inCheckoff()&&(s=="SAVE / STORAGE"||s=="END TURN"||s=="REVIEW BINDINGS"||s=="SAVE FIXED BINDINGS"))enabled=false;
  auto* b=lv_button_create(root);lv_obj_set_pos(b,x,y);lv_obj_set_size(b,w,h);
  const bool secondary=s=="BACK"||s=="CANCEL"||s=="REJECT"||s=="HIDE / LOCK";
  lv_obj_set_style_bg_color(b,lv_color_hex(secondary?PANEL:GOLD),0);
@@ -355,19 +369,24 @@ void drawRollFrame(){
 }
 void animateRoll(bool order){
  orderAnimation=order;animationFrame=0;sound("DICE");go(Page::Rolling);
+ if(rollTimer){lv_timer_delete(rollTimer);rollTimer=nullptr;}
  auto* timer=lv_timer_create([](lv_timer_t* t){
-  if(page!=Page::Rolling){lv_timer_delete(t);return;}
+  if(page!=Page::Rolling){rollTimer=nullptr;lv_timer_delete(t);return;}
   ++animationFrame;drawRollFrame();
   if(animationFrame==landedFrame&&!orderAnimation&&g().d1+g().d2==7)sound("ROBBER");
-  if(animationFrame>=landedFrame+12){lv_timer_delete(t);if(orderAnimation)go(Page::Order);else route();}
+  if(animationFrame>=landedFrame+12){rollTimer=nullptr;lv_timer_delete(t);if(orderAnimation)go(Page::Order);else route();demoAfterAction("ROLL_LANDED",Page::Rolling);}
  },65,nullptr);
+ rollTimer=timer;
  if(!timer){if(!order && g().d1+g().d2==7)sound("ROBBER");if(order)go(Page::Order);else route();}
 }
-void render(){
- if(!root)return;
- saveBadge=nullptr;rollCaption=nullptr;rollDice[0]=rollDice[1]=nullptr;statusLabel=nullptr;lv_obj_clean(root);callbacks.clear();lines.clear();
+#include "checkoff_ui.inc"
+
+// Keep the normal game's large rendering frame out of the TEST result path.
+// On Xtensa, an early branch inside this function still allocates its full frame.
+__attribute__((noinline)) void renderNormal(){
  if(page!=Page::Welcome)chrome();
  switch(page){
+ case Page::TestMenu:case Page::TestCase:case Page::TestOutcome:break;
  case Page::Welcome:{
   // All major elements share the same horizontal center (x = 400).
   auto* hero=panel(100,42,600,352,DARK);
@@ -381,7 +400,7 @@ void render(){
   lv_obj_align(start,LV_ALIGN_TOP_MID,0,290);
   statusLabel=centered(statusText(),431,752,GOLD,LV_FONT_DEFAULT);
   lv_obj_set_height(statusLabel,36);lv_label_set_long_mode(statusLabel,LV_LABEL_LONG_DOT);
-  button("TEST DICE SOUND",418,367,286,[]{sound("DICE");});
+  button("TEST",418,367,286,[]{openCheckoff();},!dirty&&!awaitLoad&&!boardPending&&!approving&&!exitSavePending);
   button("RESUME SAVED GAME",96,367,286,[]{awaitLoad=true;incoming.clear();uart_link_send("LOAD\n");});
   break;
  }
@@ -455,12 +474,14 @@ void render(){
    if(i==cardSetupSlot)state="SCAN CARD NOW";
    button(player(i)+"\n"+state,22+i*194,135,180,[i]{cardSetupSlot=i;message="Scan the physical card labeled "+std::to_string(i+1)+".";refresh();},!cardSetupReview,108);
   }
-  text("Bindings stay in the S3 after restart and SD removal. Saving clears\nthis game's player selection; it does not change the board or SD files.",25,262,750,MUTED,LV_FONT_DEFAULT);
+  text(inCheckoff()?"TEST: temporary RAM bindings only. Completion returns automatically.\nYour saved card identities are never replaced.":"Bindings stay in the S3 after restart and SD removal. Saving clears\nthis game's player selection; it does not change the board or SD files.",25,262,750,MUTED,LV_FONT_DEFAULT);
   statusLabel=text(statusText(),25,310,750,MUTED,LV_FONT_DEFAULT);
   lv_obj_set_height(statusLabel,36);lv_label_set_long_mode(statusLabel,LV_LABEL_LONG_DOT);
   button(cardSetupReview?"BACK":"CANCEL",22,411,230,[]{
+   if(inCheckoff()){demoMenu();return;}
    if(cardSetupReview){cardSetupReview=false;refresh();}else go(Page::Players);});
   button(cardSetupReview?"SAVE FIXED BINDINGS":"REVIEW BINDINGS",335,411,440,[]{
+   if(inCheckoff())return; // Test registration never writes persistent identities.
    if(!cardSetupReview){cardSetupReview=true;cardSetupSlot=-1;message.clear();refresh();return;}
    std::string error;
    if(!player_registry::save(cardDraft,error)){cardStorageError=error;message=error;sound("ERROR");refresh();return;}
@@ -497,7 +518,7 @@ void render(){
   header(player(g().active)+" | Turn "+std::to_string(g().turn));
   text(g().phase==Phase::Roll?"Roll the dice to begin, or play an eligible development card.":"Roll: "+std::to_string(g().d1)+" + "+std::to_string(g().d2)+". Choose an action.",22,66);
   bool actions=g().phase==Phase::Actions;
-  button("ROLL DICE",22,113,238,[]{if(g().roll()){animateRoll(false);}else error();},g().phase==Phase::Roll);
+  button("ROLL DICE",22,113,238,[]{if(rollForUi()){animateRoll(false);}else error();},g().phase==Phase::Roll);
   button("PLAYER TRADE",281,113,238,[]{offer.fill(0);request.fill(0);tradeApproval=0;partner=-1;for(int i=0;i<4;i++)if(i!=g().active&&g().p[i].enabled){partner=i;break;}go(Page::Trade);},actions);
   button("BANK & HARBORS",540,113,238,[]{go(Page::Bank);},actions);
   button("BUILD & EXPAND",22,185,238,[]{go(Page::Build);},actions);
@@ -619,7 +640,8 @@ void render(){
   statusLabel=text(statusText(),40,300,720,CREAM,LV_FONT_DEFAULT);
   lv_obj_set_height(statusLabel,40);lv_label_set_long_mode(statusLabel,LV_LABEL_LONG_DOT);back();break;
  }
- if(page!=Page::Welcome){
+ if(inCheckoff()){demoDecorate();}
+ else if(page!=Page::Welcome){
   if(page!=Page::Exit)button("EXIT",475,12,74,[]{openExit();},true,36);
   saveBadge=text("",562,21,226,GOLD,LV_FONT_DEFAULT);
   lv_obj_set_style_text_align(saveBadge,LV_TEXT_ALIGN_RIGHT,0);updateBadge();
@@ -633,11 +655,20 @@ void render(){
   lv_obj_set_height(label,38);lv_label_set_long_mode(label,LV_LABEL_LONG_DOT);
  }
 }
+void render(){
+ if(!root)return;
+ saveBadge=nullptr;rollCaption=nullptr;rollDice[0]=rollDice[1]=nullptr;statusLabel=nullptr;lv_obj_clean(root);callbacks.clear();lines.clear();
+ testLiveLabel=nullptr;testList=nullptr;testEvidenceLabel=nullptr;
+ if(inCheckoff()&&(page==Page::TestMenu||page==Page::TestCase||page==Page::TestOutcome))renderCheckoff();
+ else renderNormal();
+}
 } // namespace
 
 extern "C" void catan_ui_set_status(const char *status){
  if(!status)return;
  std::string line=status;
+ if(demoStatus(line))return;
+ if(line.rfind("TEST:",0)==0)return; // Late diagnostic telemetry cannot change normal status.
  // Peripheral heartbeats must not destroy an open dropdown or a pending tap.
  // Update status labels in place; navigate only when an approval is invalidated.
  if(line=="NFC:READY" || line=="NFC:OFFLINE"){
@@ -715,6 +746,7 @@ extern "C" void catan_ui_init(void){
  lv_obj_set_style_pad_all(root,0,0);lv_obj_remove_flag(root,LV_OBJ_FLAG_SCROLLABLE);lv_screen_load(root);
  lastInput=lv_tick_get();render();
  idleTimer=lv_timer_create([](lv_timer_t*){
+  if(inCheckoff()){demoTick();return;}
   if(boardPending&&lv_tick_elaps(boardSentAt)>6000){boardPending=false;boardLoaded=false;boardSource="No reply. Check WROOM / SD and tap Reload.";if(page==Page::Board)refresh();}
   if(approving && lv_tick_elaps(approvalAt)>=60000){sound("ERROR");confirmed=nullptr;approving=false;tradeApproval=0;route();}
   if(wroomReady&&lv_tick_elaps(readyAt)>4500){wroomReady=false;sdStatus="SD: checking...";if(started&&!lastImage.empty()){dirty=true;saveState="Unsaved: SD unavailable";}}

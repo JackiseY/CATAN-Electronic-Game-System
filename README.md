@@ -2,7 +2,7 @@
 
 Complete educational prototype: an iPhone recognizes a CATAN board, sends confirmed JSON over Bluetooth to an ESP32-WROOM, and stores it on microSD. An ESP32-S3 touchscreen loads the board and runs the game with fixed NFC player identities, scoring, trading, the Robber, and save/resume.
 
-This release publishes the locally tested system to **main** and **jackie/ios-companion-app** in both repositories. The iOS branch includes the complete matching firmware and desktop sources. Historical `integration_completed` is the teammate integration baseline, not this release's installation target.
+The complete release, including the playable TEST mode, is on **main** in both repositories. It includes the iOS app, matching firmware and desktop sources. The existing `jackie/ios-companion-app` and historical `integration_completed` branches are not needed to install this release; use `main` for the latest complete version.
 
 ## Clone the complete release
 
@@ -83,6 +83,32 @@ See [App setup, tests and Simulator instructions](board_recognition/App/README.m
 6. Use **EXIT** for a confirmation with Cancel, Save & Exit, or Exit Without Saving. Save & Exit returns home only after the storage acknowledgment. **Resume** loads the saved game. Exit Without Saving does not delete earlier autosaves.
 
 See [complete game behavior and save compatibility](GAME_RULES.md) and [BLE/storage protocol and hardware troubleshooting](BLE_INTEGRATION.md). Old unversioned game saves are rejected; start a new game. Fixed card bindings and SD board files are separate and remain usable. The game format is `CATAN2`.
+
+## Playable checkoff demonstration
+
+Welcome → **TEST** opens five categories with 86 independently selectable demo
+entries. Each prepares a consistent RAM fixture. The presenter performs the real
+purchase, trade, placement, roll, discard or NFC approval through the normal game
+controls. Actual results remain visible for at least three seconds; after audio
+feedback completes, the UI returns automatically to the same TEST category.
+START GAME / RESUME retain the full game. Demo fixtures never overwrite SD saves
+or fixed NFC bindings; EXIT TEST is available during every scenario.
+
+See [playable demo instructions, complete requirements/case mapping, 45-minute
+route, known limitations, build and flash procedure](docs/CHECKOFF_TEST_MODE.md).
+There is no device PASS/report-score workflow. Missing capabilities (manual
+transfer and distinct scan/trade assets) and simulated diagnostics are explicit.
+
+The `main` branch includes both the full game and this playable TEST mode; no
+separate integration, iOS or demo branch is required. Build and flash both firmware
+targets from the same checkout. Both boards received the playable firmware, and its five-category UI
+was confirmed on hardware. A subsequent S3 TEST-message dispatch fix restored
+physical sound playback and card registration. A follow-up result-page stack
+reduction passes host/UI tests and compilation. Physical checks confirmed timeout
+results, sound playback, four-card registration and automatic return to the TEST menu.
+See the demo notes for verification limits. The earlier checklist firmware
+is superseded by this playable implementation; previous full-game release
+acceptance below does not certify the new demonstration.
 
 ## Desktop Python recognition
 
