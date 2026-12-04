@@ -55,7 +55,7 @@ inline constexpr Scenario scenarios[]={
  {Kind::Produce,1,"Settlement + city production (forced 2+3)","2.2","Press Roll Dice: H1 pays 1/2; matching H16 is robber-blocked; Desert pays none."},
  {Kind::ShortOne,1,"Sole claimant shortage (forced 2+3)","2.3","Press Roll Dice; a city claims 2 Lumber but the bank has only 1."},
  {Kind::ShortMany,1,"Multiple claimant shortage (forced 2+3)","2.3","Press Roll Dice; scarce Lumber pays nobody, while Ore pays independently."},
- {Kind::Seven,1,"Seven: complete all discards (forced 3+4)","2.4","Roll; P1 keeps 7, P2 discards 4 of 8, P3 discards 4 of 9."},
+ {Kind::Seven,1,"Seven: discards, move and steal (forced 3+4)","2.4","Roll; P2/P3 each discard 4, then move the robber and complete any theft."},
  {Kind::FullSeven,1,"Full Robber Sequence (forced 3+4)","2.4 2.5 6.1","Roll; complete both discards, move the robber to H1, then steal from P2."},
  {Kind::WrongDiscard,1,"Incorrect discard amount","2.4 1.5","At P2's discard page select fewer than 4, then confirm the rejection."},
  {Kind::Robber,1,"Move robber and steal","2.5","Scan P1; move the robber to H1 and select P2 for the theft."},

@@ -2,12 +2,18 @@
 
 Welcome → **TEST** prepares a starting position; the presenter performs the action
 using the full game's real buttons, confirmation callbacks, card gates and rules.
-The actual result stays visible for at least three seconds. After the outstanding
-sound requests finish, the UI returns automatically to the same TEST category and
-scroll position. There is no PASS button, report score, automatic purchase, Done
-button or requirement to play another turn. **EXIT TEST** aborts to the TEST menu;
-**RETURN HOME** restores the original full game. Selecting a scenario again resets
-its fixture. START GAME and RESUME remain the complete normal product.
+The result is frozen after the action finishes and stays visible until the
+presenter taps **CLOSE**, which returns directly to the same category and scroll
+position. The fixed CLOSE button remains outside the scrollable details. Late
+NFC/UART events, background taps, sound completion and idle timers cannot dismiss
+or rewrite it. **EXIT TEST** during an unfinished scenario shows a cancellation
+receipt (including any already committed steps); CLOSE then returns to the menu.
+**RETURN HOME** restores the original game. START GAME / RESUME retain normal play.
+
+The receipt update is S3-only. No WROOM code, UART protocol, pin assignments,
+NFC driver, audio assets, SD implementation, iOS app or board configuration changes.
+The rules engine has an optional observer attached only to TEST fixtures; it records
+committed resource changes without changing validation, payment, RNG or approval rules.
 
 This revision replaces the earlier checklist UI and is included alongside the
 full game on `main` in both `JackiseY/CATAN-Electronic-Game-System` and
@@ -44,34 +50,39 @@ Build both targets for a fresh installation.
 3. Perform the action on the normal screen. For example, **Buy Development Card**
    opens P1's gate/turn with one wool, grain and ore. Identify P1, select
    **BUILD & EXPAND → DEVELOPMENT → CONFIRM**. The card comes from the actual deck.
-   Its name, payment and deck count are displayed, followed by automatic return.
+   Its name, payment and deck count are displayed until you tap CLOSE.
 4. **Full Robber Sequence (forced 3+4)** starts before the roll. Press ROLL DICE,
    identify P2 and return four lumber, identify P3 and return four wool, then
    identify P1, move to H1 and choose P2 for the theft. It cannot finish at the
-   animation or first discard. The separate **Seven: complete all discards**
-   intentionally ends at the robber-placement phase.
-5. The outcome shows actual resources in Brick/Lumber/Wool/Grain/Ore order, bank,
-   resource totals, board ownership, piece counts/supply and relevant deck/dice
-   values. The detail pane scrolls. Acquired development cards have a prominent
-   private card panel; placements and robber moves retain the actual board view.
-6. Wrong cards and rejected attempts during positive scenarios retain the normal
-   error feedback. Use EXIT TEST and reselect to reset if an unintended *valid*
-   action spent the fixture's resources. Illegal sites omitted by the normal
-   selector have an explicitly labeled **SUBMIT EXCLUDED SITE** diagnostic; it
-   calls the same engine validator and never relaxes normal selection rules.
+   animation or first discard. The other Seven entry now also continues through
+   movement and any eligible theft before showing a final receipt.
+5. Read the outcome, then the chronological exchanges (who gave what to whom).
+   Scroll for the proposal, step details and all participants' starting/ending
+   Brick/Lumber/Wool/Grain/Ore balances; `*` marks changes. The bank is included
+   when involved. Piece supply, deck/card changes, robber destination, production
+   entitlements and stock/robber-blocked payouts appear when relevant. Sound-only
+   results say no resources exchanged and omit unrelated balance tables.
+6. TEST player trades show both holdings and offers, and report exact shortages
+   before approval. TEST bank trades show the ratio, qualifying owned harbor,
+   bank stock and cost. An invalid proposal can still be submitted for a rejection
+   demonstration; the original validator remains authoritative. Normal gameplay
+   never displays the partner's private hand. Purchases retain real site selection
+   and confirmation before payment; multi-step development/robber actions remain
+   playable. Rejected or canceled actions are not described as completed trades.
 7. Registration cases use the actual binding widgets and full physical UID, but
-   only a RAM draft. Three/four distinct registrations finish automatically.
+   only a RAM draft. Three/four distinct registrations open a persistent receipt.
    No review/save-to-NVS is allowed. A completed four-card RAM registry can be
    used by later demo cases; exiting TEST restores the saved identities. If no
    full fixed registry exists, run temporary Register 4 first.
 
-The outcome waits for WROOM DONE messages plus 500 ms of DAC-buffer settling.
-DONE means the existing playback routine returned, not that a microphone heard
-sound. Missing completion is displayed after 15 seconds, with a failed-feedback
-return after 20 seconds. A missing session acknowledgment ends after 15 seconds;
-there is a ten-minute outer scenario deadline and always an EXIT TEST control.
-An already playing clip is allowed to finish on early exit; queued old-session
-clips are discarded. No DAC reset or truncation is used.
+Individual sound tests send the existing cue and wait for WROOM DONE before
+freezing the receipt, or show unconfirmed feedback after 15 seconds. DONE means
+the playback routine returned, not that a microphone heard sound. Game-action
+receipts freeze immediately after the final required action and honestly show any
+still-unconfirmed audio at that moment. Later feedback cannot change the receipt.
+A missing TEST session acknowledgment ends after 15 seconds; a ten-minute limit
+ends unfinished scenarios. Neither timeout dismisses a result. No DAC reset or
+clip truncation is used. Robber remains individually selectable.
 
 ## What is and is not verified
 
@@ -80,14 +91,21 @@ clips are discarded. No DAC reset or truncation is used.
   `validState`; positive/negative outcomes and piece-limit isolation; real LVGL
   purchase, trade, development-card, production, seven, setup, rejection and
   approval callbacks; entering/completing/aborting/re-entering/back-to-back cases;
-  early dice-timer cancellation, stale-session rejection, category/scroll return,
+  intermediate/net-zero transfers, frozen receipts after 61 seconds of simulated
+  LVGL time, late NFC/audio/save/load messages, fixed CLOSE, consecutive-scenario
+  isolation, early dice-timer cancellation, stale sessions, category/scroll return,
   no demo SD/NVS writes, restored original game/RNG/cards and normal START GAME.
-- **Build verified:** ESP-IDF v6.1 S3 and WROOM targets. Screen captures are desktop
+- **Build verified:** ESP-IDF v6.1 S3 for the receipt update; WROOM is unchanged. Screen captures are desktop
   LVGL renders, not photographs of the updated hardware.
-- **Physical checks confirmed by the presenter:** category navigation, audible
+- **Earlier firmware physical checks confirmed by the presenter:** category navigation, audible
   sound playback, registration of four physical cards, timeout result rendering,
   and automatic return to the TEST menu after sound/registration completion.
-- **Physical checks still pending:** remaining action/approval gates, removal
+- **Receipt update physical spot check (December 3, 2026):** the presenter flashed
+  the S3 update successfully (2,012,016 bytes, hash verified), restored the PCB
+  connection and reported normal testing with no issues found. Individual cases
+  were not enumerated, so this does not certify all scenarios or timing thresholds.
+  The walkthrough below remains the reproducible checklist for teammates.
+  Broader pending checks include remaining action/approval gates, removal
   boundary, acoustic timing, reader outage and restart recovery. Mocked UART
   tests do not certify those measurements or the full set of TIDRs.
 - **Preserved product limitations:** no manual-transfer action (5.1); SCAN and
@@ -101,9 +119,9 @@ clips are discarded. No DAC reset or truncation is used.
   host regressions additionally cover acknowledgments after normal Resume.
 - **Sound replay:** uses the exact normal `SOUND:<session>:<sequence>:<cue>` string
   and production replay guard. Display dispatch count/DUP feedback. A disabled
-  button alone is not treated as proof. Double-tap purchase counts both incoming
-  CONFIRM taps, including the one blocked by a pending redraw, alongside actual
-  deck/payment changes.
+  button alone is not treated as proof. Double-tap purchase regression sends two
+  CONFIRM events and verifies one committed purchase, one payment and one deck
+  decrement. The frozen receipt does not claim to count later suppressed taps.
 - **Approval expiry:** the test waits the real 60 seconds. The demo keeps its
   view open so the expiry can be seen; the full game's 30-second privacy lock is
   unchanged. The injected OFFLINE variant is labeled SIMULATED and restores the
@@ -118,8 +136,8 @@ NFC/audio/SD/BLE. No architectural migration is implied by the PDP narrative.
 
 ## Requirement coverage
 
-All paths below start at Welcome → TEST. Every finished result returns to the
-selected category after the viewing/audio conditions above. “SW” means automated
+All paths below start at Welcome → TEST. Every finished result remains open until CLOSE returns to the
+selected category. “SW” means automated
 software checks. The physical spot checks are listed above; the table does not
 claim complete hardware certification of any requirement.
 
@@ -227,8 +245,10 @@ sound observations are retained per scenario, bounding demo RAM use.
 | --- | --- |
 | `main/main.c`, `main/uart_ui_dispatch.h` | S3: forward TEST messages through the physical UART receive allowlist; share that boundary with host UI tests |
 | `main/catan_ui.cpp` | S3: guarded TEST entry, production-action observation, no-save boundary, dice timer/forced-roll hook, temporary card safeguards |
+| `main/demo_receipt.hpp`, `main/demo_receipt_ui.inc` | S3 + host: committed transfer ledger, frozen evidence, TEST-only holdings/shortage previews |
+| `tests/demo_receipt.cpp` | Host: net-zero intermediate transfers and observer/rules equivalence |
 | `main/demo_scenarios.hpp` | S3 + host: menu catalog and validated starting fixtures; no alternate rule engine |
-| `main/checkoff_ui.inc` | S3: playable navigation, session isolation, endpoint observation, actual outcome and automatic return |
+| `main/checkoff_ui.inc` | S3: playable navigation, session isolation, endpoint observation, frozen receipt and explicit CLOSE |
 | `wroom_firmware/main/main.c` | WROOM: optional session-tagged telemetry, audio envelope/replay reporting, stale demo queue/read handling |
 | `wroom_firmware/main/checkoff_audio.h` | WROOM + host: bounded diagnostic-session parser/expiry, retained from initial checklist work |
 | `tests/game_ui.cpp` | Host: real LVGL callbacks and production UART allowlist with fake UART/NVS, playable acceptance and isolation plus normal-game regression |
@@ -338,7 +358,7 @@ run through LVGL regression. Physical verification is limited to the spot checks
 | Settlement + city production (forced 2+3) [2.2] | P1 0/0/0/0/0; P2 0/0/0/0/0; P3 0/0/0/0/0; bank 19/19/19/19/19; R/S/C 0/1/0, 0/0/1, 0/2/0; next 2+3 | Press Roll Dice: H1 pays 1/2; matching H16 is robber-blocked; Desert pays none. | Real animation finishes after the accepted roll and actual distribution. |
 | Sole claimant shortage (forced 2+3) [2.3] | P1 0/0/0/0/0; P2 0/0/0/0/0; P3 0/18/0/0/0; bank 19/1/19/19/19; R/S/C 0/0/1, 0/0/0, 0/2/0; next 2+3 | Press Roll Dice; a city claims 2 Lumber but the bank has only 1. | Real animation finishes after the accepted roll and actual distribution. |
 | Multiple claimant shortage (forced 2+3) [2.3] | P1 0/0/0/0/0; P2 0/0/0/0/0; P3 0/18/0/0/0; bank 19/1/19/19/19; R/S/C 0/1/0, 0/0/1, 0/2/0; next 2+3 | Press Roll Dice; scarce Lumber pays nobody, while Ore pays independently. | Real animation finishes after the accepted roll and actual distribution. |
-| Seven: complete all discards (forced 3+4) [2.4] | P1 7/0/0/0/0; P2 0/8/0/0/0; P3 0/0/9/0/0; bank 12/11/10/19/19; R/S/C 0/0/0, 0/1/0, 0/0/0; next 3+4 | Roll; P1 keeps 7, P2 discards 4 of 8, P3 discards 4 of 9. | Both owed discards resolved; phase reaches Robber. |
+| Seven: discards, move and steal (forced 3+4) [2.4] | P1 7/0/0/0/0; P2 0/8/0/0/0; P3 0/0/9/0/0; bank 12/11/10/19/19; R/S/C 0/0/0, 0/1/0, 0/0/0; next 3+4 | Roll; P2/P3 discard four each, then move and complete any theft. | Both discards, robber movement and any eligible theft resolved; phase reaches Actions. |
 | Full Robber Sequence (forced 3+4) [2.4 2.5 6.1] | P1 7/0/0/0/0; P2 0/8/0/0/0; P3 0/0/9/0/0; bank 12/11/10/19/19; R/S/C 0/0/0, 0/1/0, 0/0/0; next 3+4 | Roll; complete both discards, move the robber to H1, then steal from P2. | Both discards, robber move and eligible theft resolved; phase reaches Actions. |
 | Incorrect discard amount [2.4 1.5] | P1 7/0/0/0/0; P2 0/8/0/0/0; P3 0/0/9/0/0; bank 12/11/10/19/19; R/S/C 0/0/0, 0/1/0, 0/0/0 | At P2's discard page select fewer than 4, then confirm the rejection. | Real rejection after the advertised attempted action; no further successful action required. |
 | Move robber and steal [2.5] | P1 0/0/0/0/0; P2 1/2/0/0/3; P3 0/0/0/0/0; bank 18/17/19/19/16; R/S/C 0/0/0, 0/1/0, 0/0/0 | Scan P1; move the robber to H1 and select P2 for the theft. | Accepted move and eligible theft resolved to Actions. |
@@ -402,10 +422,51 @@ run through LVGL regression. Physical verification is limited to the spot checks
 
 | Entry / IDs | Prepared state | Presenter action | Exact endpoint |
 | --- | --- | --- | --- |
-| Hear a Sound: Dice Roll [6.1] | P1 0/0/0/0/0; P2 0/0/0/0/0; P3 0/0/0/0/0; bank 19/19/19/19/19; R/S/C 0/0/0, 0/0/0, 0/0/0 | Press Play Dice Roll to hear the existing production clip. | Presenter presses PLAY; actual SOUND command observed, then completion/settling gates automatic return. |
-| Hear a Sound: Robber [6.1] | P1 0/0/0/0/0; P2 0/0/0/0/0; P3 0/0/0/0/0; bank 19/19/19/19/19; R/S/C 0/0/0, 0/0/0, 0/0/0 | Press Play Robber to hear the existing production clip. | Presenter presses PLAY; actual SOUND command observed, then completion/settling gates automatic return. |
-| Hear a Sound: Error [6.1] | P1 0/0/0/0/0; P2 0/0/0/0/0; P3 0/0/0/0/0; bank 19/19/19/19/19; R/S/C 0/0/0, 0/0/0, 0/0/0 | Press Play Error to hear the existing production clip. | Presenter presses PLAY; actual SOUND command observed, then completion/settling gates automatic return. |
-| Hear a Sound: Build [6.1] | P1 0/0/0/0/0; P2 0/0/0/0/0; P3 0/0/0/0/0; bank 19/19/19/19/19; R/S/C 0/0/0, 0/0/0, 0/0/0 | Press Play Build to hear the existing shared building clip. | Presenter presses PLAY; actual SOUND command observed, then completion/settling gates automatic return. |
-| Hear a Sound: Successful Transaction [6.1] | P1 0/0/0/0/0; P2 0/0/0/0/0; P3 0/0/0/0/0; bank 19/19/19/19/19; R/S/C 0/0/0, 0/0/0, 0/0/0 | Press Play Transaction to hear the existing production clip. | Presenter presses PLAY; actual SOUND command observed, then completion/settling gates automatic return. |
-| Hear a Sound: NFC Scan [6.1] | P1 0/0/0/0/0; P2 0/0/0/0/0; P3 0/0/0/0/0; bank 19/19/19/19/19; R/S/C 0/0/0, 0/0/0, 0/0/0 | Press Play NFC Scan; this uses the same asset as Transaction in the current product. | Presenter presses PLAY; actual SOUND command observed, then completion/settling gates automatic return. |
+| Hear a Sound: Dice Roll [6.1] | P1 0/0/0/0/0; P2 0/0/0/0/0; P3 0/0/0/0/0; bank 19/19/19/19/19; R/S/C 0/0/0, 0/0/0, 0/0/0 | Press Play Dice Roll to hear the existing production clip. | Presenter presses PLAY; actual SOUND command observed, then actual DONE or feedback timeout opens a receipt that stays until CLOSE. |
+| Hear a Sound: Robber [6.1] | P1 0/0/0/0/0; P2 0/0/0/0/0; P3 0/0/0/0/0; bank 19/19/19/19/19; R/S/C 0/0/0, 0/0/0, 0/0/0 | Press Play Robber to hear the existing production clip. | Presenter presses PLAY; actual SOUND command observed, then actual DONE or feedback timeout opens a receipt that stays until CLOSE. |
+| Hear a Sound: Error [6.1] | P1 0/0/0/0/0; P2 0/0/0/0/0; P3 0/0/0/0/0; bank 19/19/19/19/19; R/S/C 0/0/0, 0/0/0, 0/0/0 | Press Play Error to hear the existing production clip. | Presenter presses PLAY; actual SOUND command observed, then actual DONE or feedback timeout opens a receipt that stays until CLOSE. |
+| Hear a Sound: Build [6.1] | P1 0/0/0/0/0; P2 0/0/0/0/0; P3 0/0/0/0/0; bank 19/19/19/19/19; R/S/C 0/0/0, 0/0/0, 0/0/0 | Press Play Build to hear the existing shared building clip. | Presenter presses PLAY; actual SOUND command observed, then actual DONE or feedback timeout opens a receipt that stays until CLOSE. |
+| Hear a Sound: Successful Transaction [6.1] | P1 0/0/0/0/0; P2 0/0/0/0/0; P3 0/0/0/0/0; bank 19/19/19/19/19; R/S/C 0/0/0, 0/0/0, 0/0/0 | Press Play Transaction to hear the existing production clip. | Presenter presses PLAY; actual SOUND command observed, then actual DONE or feedback timeout opens a receipt that stays until CLOSE. |
+| Hear a Sound: NFC Scan [6.1] | P1 0/0/0/0/0; P2 0/0/0/0/0; P3 0/0/0/0/0; bank 19/19/19/19/19; R/S/C 0/0/0, 0/0/0, 0/0/0 | Press Play NFC Scan; this uses the same asset as Transaction in the current product. | Presenter presses PLAY; actual SOUND command observed, then actual DONE or feedback timeout opens a receipt that stays until CLOSE. |
 | Real sound event + same-notification replay [6.2] | P1 0/0/0/0/0; P2 0/0/0/0/0; P3 0/0/0/0/0; bank 19/19/19/19/19; R/S/C 0/0/0, 0/0/0, 0/0/0 | Play Dice once, then resend the identical SOUND notification and observe dispatch count. | Presenter sends identical SOUND notification; matching production DUP feedback and original completion observed. |
+
+## Manual-CLOSE receipt update: build / on-device walkthrough
+
+Only the **S3 screen firmware** needs reflashing for this update. From the repo root,
+after activating ESP-IDF v6.1, use `idf.py -B build/release-s3 build`, then run the
+host checks above. Identify the S3 serial port with `python -m serial.tools.list_ports -v`.
+With the screen set to UART1, flash using
+`idf.py -B build/release-s3 -p S3_PORT -b 115200 flash` (replace S3_PORT).
+Retain the established wiring and return to UART2 for testing. No erase-flash,
+NVS reset or WROOM reflash is needed.
+
+1. TEST → Building & Setup → Upgrade to City. Scan Player 1, choose the settlement,
+   then confirm. Verify 2 Grain and 3 Ore go to Bank, V changes to a city, and the
+   city/settlement supplies change. Wait at least a minute and scan another card:
+   the receipt must remain identical. Scroll, then CLOSE to the same category.
+2. Trading & Purchases → Trade: insufficient holdings. Offer 2 Brick and request
+   2 Ore: Player 2 holds 1, so the preview must show a shortage of 1 before approval.
+   Complete both real approvals; the receipt must say rejected, no exchange, and
+   unchanged balances. CLOSE and run a valid trade; the previous receipt must not leak.
+3. Dice & Robber → Full Robber Sequence. Roll, discard four Lumber as P2 and four
+   Wool as P3, move as P1 and select P2. Confirm three separate transfer entries,
+   the robber destination and actual stolen resource; no receipt before the theft.
+4. Sound Effects → Hear a Sound: Robber → PLAY ROBBER. Verify the requested cue,
+   acknowledgment/timeout wording, audible speaker output, and manual CLOSE.
+
+Desktop tests exercise real LVGL callbacks with mocked UART/NVS and simulated time.
+They do not certify physical touch, UART delivery, power stability or audibility.
+
+Files changed by the persistent-receipt update (repo-relative paths):
+
+- `main/catan_game.hpp`: optional TEST observer on committed resource changes.
+- `main/catan_ui.cpp`: frozen-result input/navigation guards and TEST rendering dispatch.
+- `main/checkoff_ui.inc`: manual completion flow, frozen evidence and sound feedback handling.
+- `main/demo_receipt.hpp`: ordered transfer ledger, reconciliation and action-state observations.
+- `main/demo_receipt_ui.inc`: readable receipts and TEST trade/bank/confirmation previews.
+- `main/demo_scenarios.hpp`: Seven instruction and endpoint aligned with the full robber sequence.
+- `tests/game_ui.cpp`: persistent results, late events, repeated input, scrolling, CLOSE and normal-game regression.
+- `tests/demo_receipt.cpp`: intermediate/net-zero transfers and optional-observer equivalence.
+- `tools/test-board-integration.sh`: run the receipt ledger regression with the existing suites.
+- `README.md`: updated TEST presentation behavior and verification scope.
+- `docs/CHECKOFF_TEST_MODE.md`: presenter instructions, implementation scope and on-device walkthrough.

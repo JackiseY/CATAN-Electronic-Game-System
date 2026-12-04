@@ -4,6 +4,9 @@ using DemoKind=playable_demo::Kind;
 struct DemoAudio {uint32_t id,at;std::string cue;bool done=false;unsigned dispatches=0;};
 struct CheckoffSession {
  std::unique_ptr<Game> originalGame,before;
+ std::unique_ptr<demo_receipt::Recorder> receipt;
+ std::string frozen,heading,requestText;
+ bool soundWaiting=false;uint32_t soundAt=0;
  std::function<void()> restore;
  checkpoint::Keys temporaryCards{};
  int selected=-1,category=0,target=-1,kind=0,forcedA=0,forcedB=0,uidEvents=0,confirmInputs=0;
@@ -19,6 +22,8 @@ struct CheckoffSession {
 std::unique_ptr<CheckoffSession> demo;
 lv_obj_t *testLiveLabel=nullptr,*testList=nullptr,*testEvidenceLabel=nullptr;
 std::string demoEvidence();
+std::string demoPreview(Page context);
+std::string demoCompleted();
 const char* const demoCues[]={"DICE","BUILD","ROBBER","SCAN","TRADE","ERROR"};
 bool inCheckoff(){return bool(demo);}
 DemoKind demoKind(){return playable_demo::scenarios[demo->selected].kind;}
@@ -54,17 +59,25 @@ void openCheckoff(){
 }
 void demoFinish(const std::string& reason){
  if(!demo||demo->selected<0||demo->outcome)return;
- demo->result=reason;demo->live="Actual outcome shown; returning after viewing and audio completion.";demo->outcome=true;demo->resultAt=0;demo->forcedA=demo->forcedB=0;
+ demo->receipt->observe(g());
+ demo->result=reason;demo->live="Frozen result. Tap CLOSE when finished presenting.";demo->outcome=true;demo->resultAt=0;demo->forcedA=demo->forcedB=0;
+ demo->soundWaiting=false;
+ if(rollTimer){lv_timer_delete(rollTimer);rollTimer=nullptr;}
+ demo->frozen=demoEvidence();
+ g().observeResource=nullptr;
  confirmed=nullptr;approving=false;tradeApproval=0;
  std::printf("[DEMO] endpoint=%s scenario=%s conserved=%d\n",reason.c_str(),playable_demo::scenarios[demo->selected].title,g().conserved());
  go(Page::TestOutcome);
 }
 void selectDemo(int i){
- if(!demo||i<0||i>=playable_demo::count)return;
+ if(!demo||demo->outcome||i<0||i>=playable_demo::count)return;
  if(testList)demo->scroll[demo->category]=lv_obj_get_scroll_y(testList);
  demoControl("CLOSE");demoClearPending();
  auto fixture=playable_demo::prepare(playable_demo::scenarios[i].kind,seed());
  game=std::move(fixture.game);demo->before=std::make_unique<Game>(g());
+ demo->receipt=std::make_unique<demo_receipt::Recorder>(g());
+ demo->frozen.clear();demo->heading.clear();demo->requestText.clear();demo->soundWaiting=false;
+ g().observeResource=[](int p,int r,int delta,const char* why){if(demo&&!demo->outcome)demo->receipt->resource(p,r,delta,why);};
  demo->selected=i;demo->category=playable_demo::scenarios[i].category;
  demo->target=fixture.target;demo->kind=fixture.kind;demo->forcedA=fixture.forcedA;demo->forcedB=fixture.forcedB;
  demo->outcome=demo->ready=demo->statsStarted=demo->canceled=demo->edited=demo->rolled=demo->duplicate=demo->offline=demo->expired=false;
@@ -84,9 +97,17 @@ void selectDemo(int i){
  else if(g().phase==Phase::Settlement||g().phase==Phase::SetupRoad)gate(g().active,Page::Place);
  else route();
 }
-void demoInput(const std::string& label){if(demo&&demo->selected>=0&&label=="CONFIRM")++demo->confirmInputs;}
+void demoInput(const std::string& label){
+ if(!demo||demo->selected<0||demo->outcome)return;
+ if(label=="CONFIRM")++demo->confirmInputs;
+ // Capture the proposal before its callback can clear controls or advance phase.
+ if(label=="CONFIRM"||label=="APPROVE TRADE"||label=="REVIEW & APPROVE"||label=="CANCEL"||label=="REJECT"||label.rfind("SUBMIT",0)==0){
+  auto preview=demoPreview(page==Page::Confirm?cancelPage:page);
+  demo->requestText=(page==Page::Confirm?confirmation+"\n":"Requested: "+label+"\n")+preview;
+ }
+}
 void demoSoundSent(const char* cmd,uint32_t seq,const char* cue){
- if(!demo||demo->selected<0)return;
+ if(!demo||demo->selected<0||demo->outcome)return;
  if(demo->audio.size()>=128){demoFinish("Observation limit reached; restart the scenario.");return;}
  demo->audio.push_back({seq,lv_tick_get(),cue,false,0});demo->lastSound=cmd;demo->lastAudioAt=lv_tick_get();
 }
@@ -104,11 +125,14 @@ bool demoRejectedCase(DemoKind k){switch(k){
  default:return false;}}
 void demoAfterAction(const std::string& label,Page prior){
  if(!demo||demo->selected<0||demo->outcome)return;
+ demo->receipt->observe(g());
  auto k=demoKind();auto& b=*demo->before;
- if(demoRejectedCase(k)&&(!g().error.empty()||(k==DemoKind::TradeEmpty&&label=="REVIEW & APPROVE"&&!message.empty()))){demoFinish("Rejected: "+(g().error.empty()?message:g().error));return;}
- if(prior==Page::Confirm&&label=="CANCEL"){
+ if((!g().error.empty()&&(label=="CONFIRM"||label=="APPROVE TRADE"||label=="ROLL_LANDED"))||(label=="REVIEW & APPROVE"&&!message.empty())){
+  demoFinish(std::string(prior==Page::Trade||cancelPage==Page::Trade?"Trade rejected - ":"Action rejected - ")+(g().error.empty()?message:g().error));return;
+ }
+ if((prior==Page::Confirm&&label=="CANCEL")||label=="REJECT"){
   demo->canceled=true;
-  if(k==DemoKind::CancelPurchase||k==DemoKind::CancelApproval){demoFinish("Canceled at the real confirmation; no purchase.");return;}
+  if(k!=DemoKind::EditApproval){demoFinish("Canceled - presenter declined the pending action; no additional resources moved.");return;}
  }
  if(k==DemoKind::EditApproval&&demo->canceled&&(label=="+"||label=="-"))demo->edited=true;
  if(k==DemoKind::MissingApproval&&tradeApproval==2&&!demo->missingAt)demo->missingAt=lv_tick_get();
@@ -124,7 +148,7 @@ void demoAfterAction(const std::string& label,Page prior){
  case DemoKind::FreeRoads:done=g().devPlayed&&g().phase==Phase::Actions;break;
  case DemoKind::Knight:done=g().devPlayed&&g().phase==Phase::Actions;break;
  case DemoKind::Roll:case DemoKind::Produce:case DemoKind::ShortOne:case DemoKind::ShortMany:done=label=="ROLL_LANDED";break;
- case DemoKind::Seven:done=demo->rolled&&g().phase==Phase::Robber&&page!=Page::Rolling;break;
+ case DemoKind::Seven:done=demo->rolled&&g().phase==Phase::Actions&&page!=Page::Rolling;break;
  case DemoKind::FullSeven:done=demo->rolled&&g().phase==Phase::Actions&&page!=Page::Rolling;break;
  case DemoKind::Robber:case DemoKind::RobberEmpty:case DemoKind::RobberNone:done=g().phase==Phase::Actions;break;
  case DemoKind::Setup3:done=g().phase==Phase::Handoff;break;
@@ -132,12 +156,12 @@ void demoAfterAction(const std::string& label,Page prior){
  case DemoKind::SetupFirst:case DemoKind::SetupSecond:done=g().phase==Phase::SetupRoad;break;
  default:break;
  }
- if(done){demoFinish("Action completed through the normal game controls.");return;}
+ if(done){demoFinish(demoCompleted());return;}
  if(k==DemoKind::ApprovalTimeout||k==DemoKind::ReaderFailure||k==DemoKind::InjectFailure){
   if((demo->expired||demo->offline)&&!approving&&!confirmed)demoFinish(demo->expired?"Real 60-second approval expired; pending action cleared.":"Reader OFFLINE invalidated the pending approval.");
  }
 }
-void demoLive(){if(testLiveLabel&&demo)lv_label_set_text(testLiveLabel,demo->live.c_str());if(testEvidenceLabel&&demo&&demo->outcome)lv_label_set_text(testEvidenceLabel,demoEvidence().c_str());}
+void demoLive(){if(testLiveLabel&&demo&&!demo->outcome)lv_label_set_text(testLiveLabel,demo->live.c_str());}
 void demoUid(const std::string& uid,unsigned scanUs){
  if(!demo->ready||demo->outcome||!player_registry::validUID(uid))return;
  auto k=demoKind();Page prior=page;int priorSlot=cardSetupSlot;auto draftBefore=cardDraft;
@@ -165,6 +189,13 @@ void demoUid(const std::string& uid,unsigned scanUs){
 bool demoStatus(const std::string& line){
  if(!demo)return false;
  if(demo->forwarding)return false;
+ // Completed receipts are immutable. Heartbeats can update connection state,
+ // but late UID/audio/save/load messages cannot alter or dismiss the receipt.
+ if(demo->outcome){
+  if(line=="WROOM:READY"){wroomReady=true;readyAt=lv_tick_get();}
+  if(line=="NFC:READY"||line=="NFC:OFFLINE")uartStatus=line=="NFC:READY"?"NFC: READY":"NFC: OFFLINE";
+  return true;
+ }
  if(line=="WROOM:READY"){wroomReady=true;readyAt=lv_tick_get();}
  else if(line=="SD:READY")sdStatus="SD: READY";
  else if(line=="SD:ERROR")sdStatus="SD: ERROR";
@@ -192,14 +223,16 @@ bool demoStatus(const std::string& line){
    n=0;int cue;
    if(sscanf(line.c_str(),"TEST:AUDIO:DISPATCH:%8x:%u:%d:%u:%u%n",&session,&id,&cue,&a,&b,&n)==5&&n==(int)line.size()&&session==demo->session&&id==e.id){++e.dispatches;demo->live="Sound #"+std::to_string(id)+" "+e.cue+": dispatches "+std::to_string(e.dispatches)+", queue "+std::to_string(a)+" ms. Not acoustic timing.";}
    n=0;if(sscanf(line.c_str(),"TEST:AUDIO:DONE:%8x:%u%n",&session,&id,&n)==2&&n==(int)line.size()&&session==demo->session&&id==e.id){e.done=true;demo->lastAudioAt=lv_tick_get();demo->live="Sound #"+std::to_string(id)+" completed in software. Speaker output requires listening.";}
-   n=0;if(sscanf(line.c_str(),"TEST:AUDIO:QUEUE_FULL:%8x:%u%n",&session,&id,&n)==2&&n==(int)line.size()&&session==demo->session&&id==e.id)demo->live="Audio queue full; clip was not dispatched.";
+   n=0;if(sscanf(line.c_str(),"TEST:AUDIO:QUEUE_FULL:%8x:%u%n",&session,&id,&n)==2&&n==(int)line.size()&&session==demo->session&&id==e.id){demo->live="Audio queue full; clip was not dispatched.";if(demo->soundWaiting)demoFinish("Playback rejected - WROOM audio queue full; requested clip was not dispatched.");}
   }
  }
  // Normal untagged UID and any SAVE/LOAD/BOARD responses are consumed here.
+ if(demo->soundWaiting&&!demo->audio.empty()&&demo->audio.back().done&&demoKind()!=DemoKind::SoundReplay)
+  demoFinish("Playback acknowledged - "+demo->audio.back().cue+" completed in WROOM software. Presenter must verify audibility.");
  if(statusLabel){lv_label_set_text(statusLabel,statusText().c_str());}demoLive();return true;
 }
 void demoTick(){
- if(!demo||demo->selected<0)return;
+ if(!demo||demo->selected<0||demo->outcome)return;
  if(wroomReady&&lv_tick_elaps(readyAt)>4500)wroomReady=false;
  if(lv_tick_elaps(demo->pingAt)>=10000){demoControl("PING");demo->pingAt=lv_tick_get();}
  if(lv_tick_elaps(demo->statsAt)>=1000){demoControl("STATS");demo->statsAt=lv_tick_get();}
@@ -208,17 +241,14 @@ void demoTick(){
   if(demoKind()==DemoKind::Hold&&demo->firstUidAt&&lv_tick_elaps(demo->firstUidAt)>=5000){
    demoFinish(demo->live+"\nFive-second window ended. Continuous physical hold must be observed by TA.");
   }
-  if(demoKind()==DemoKind::MissingApproval&&demo->missingAt&&lv_tick_elaps(demo->missingAt)>=10000)demoFinish(tradeApproval==2?"Partner approval withheld for 10 seconds; transaction uncommitted.":"Partner approval was supplied; withholding was not demonstrated.");
+  if(demoKind()==DemoKind::MissingApproval&&demo->missingAt&&lv_tick_elaps(demo->missingAt)>=10000)demoFinish(tradeApproval==2?"Awaiting player approval - partner approval withheld for 10 seconds; transaction uncommitted.":"Withholding not demonstrated - partner approval was supplied.");
   if(!demo->ready&&lv_tick_elaps(demo->scenarioAt)>15000)demoFinish("No WROOM session acknowledgment; hardware demonstration unavailable.");
   if(page==Page::Gate&&(!wroomReady||uartStatus=="NFC: OFFLINE")&&lv_tick_elaps(demo->scenarioAt)>20000)demoFinish("Reader/MCU unavailable; identification did not complete.");
   if(lv_tick_elaps(demo->scenarioAt)>600000)demoFinish("Scenario timed out after 10 minutes; no completion claimed.");
  }
- if(demo->outcome&&demo->resultAt){
-  bool pending=false;for(auto& e:demo->audio)pending|=!e.done;
-  if(pending&&lv_tick_elaps(demo->resultAt)>15000){demo->live="Audio completion feedback missing. Outcome shown; playback not verified.";demoLive();}
-  if(lv_tick_elaps(demo->resultAt)>=3000&&(!pending&&lv_tick_elaps(demo->lastAudioAt)>=500)){demoMenu();return;}
-  if(lv_tick_elaps(demo->resultAt)>20000){demoMenu();return;}
- }
+ if(demo->soundWaiting&&lv_tick_elaps(demo->soundAt)>=15000)
+  demoFinish("Awaiting hardware confirmation - "+demo->audio.back().cue+" request sent; no complete playback/replay acknowledgment within 15 seconds. Audibility not verified.");
+
  demoLive();
 }
 void demoDiagnostic(){
@@ -240,29 +270,12 @@ void demoDiagnostic(){
   demoFinish("Recovery diagnostic: RAM checkpoint decoded="+std::to_string(decoded)+"; replayed the same SAVE:OK identity twice through the production handler; game unchanged="+std::to_string(before==checkpoint::encode(g(),keys))+". No physical SD restart performed.");
  }
 }
-std::string demoEvidence(){
- auto& b=*demo->before;std::string s=demo->result+"\n\nResource order: Brick / Lumber / Wool / Grain / Ore\n";
- auto row=[](const Hand& h){std::string s;for(int r=0;r<5;r++)s+=(r?" / ":"")+std::to_string(h[r]);return s;};
- for(int p=0;p<4;p++)if(g().p[p].enabled)s+=player(p)+": "+row(b.p[p].hand)+" -> "+row(g().p[p].hand)+"\n";
- s+="Bank: "+row(b.bank)+" -> "+row(g().bank)+"\nTotals: ";for(int r=0;r<5;r++){int total=g().bank[r];for(auto& p:g().p)total+=p.hand[r];s+=(r?" / ":"")+std::to_string(total);}
- s+=" | nonnegative & conserved: "+std::string(g().conserved()?"yes":"NO")+"\n";
- s+="Robber: H"+std::to_string(b.robber+1)+" -> H"+std::to_string(g().robber+1)+"\n";
- s+="P1 pieces on board: road "+std::to_string(b.roads(0))+" -> "+std::to_string(g().roads(0))+", settlement "+std::to_string(b.pieces(0,1))+" -> "+std::to_string(g().pieces(0,1))+", city "+std::to_string(b.pieces(0,2))+" -> "+std::to_string(g().pieces(0,2))+"\n";
- bool ownershipSame=true;
- for(size_t e=0;e<g().edges.size();e++)if(b.edges[e].owner!=g().edges[e].owner){ownershipSame=false;s+="E"+std::to_string(e+1)+" owner: "+std::to_string(b.edges[e].owner+1)+" -> "+std::to_string(g().edges[e].owner+1)+"\n";}
- for(size_t v=0;v<g().vertices.size();v++)if(b.vertices[v].owner!=g().vertices[v].owner||b.vertices[v].level!=g().vertices[v].level){ownershipSame=false;s+="V"+std::to_string(v+1)+" owner/level: "+std::to_string(b.vertices[v].owner+1)+"/"+std::to_string(b.vertices[v].level)+" -> "+std::to_string(g().vertices[v].owner+1)+"/"+std::to_string(g().vertices[v].level)+"\n";}
- if(ownershipSame)s+="Ownership and structures unchanged.\n";
- s+="Settlement supply: "+std::to_string(5-b.pieces(0,1))+" -> "+std::to_string(5-g().pieces(0,1))+"\nDeck: "+std::to_string(b.deck.size())+" -> "+std::to_string(g().deck.size())+" | Confirm inputs: "+std::to_string(demo->confirmInputs)+"\n";
- for(int c=0;c<5;c++)if(g().p[0].fresh[c]>b.p[0].fresh[c])s+="PRIVATE / P1 acquired: "+std::string(cardName[c])+"\n";
- if(demo->rolled)s+="Dice: "+std::to_string(g().d1)+" + "+std::to_string(g().d2)+" | roll-to-balances: "+std::to_string(demo->rollUs)+" us (limit 2000000 us; animation excluded)\n";
- if(demoKind()==DemoKind::Register3||demoKind()==DemoKind::Register4||demoKind()==DemoKind::RegisterDuplicate)for(int p=0;p<4;p++)s+=player(p)+": "+cardDraft[p]+" (RAM)\n";
- for(auto& e:demo->audio)s+="Sound #"+std::to_string(e.id)+" "+e.cue+": dispatches="+std::to_string(e.dispatches)+" done="+std::to_string(e.done)+"\n";
- return s;
-}
+#include "demo_receipt_ui.inc"
+
 void demoDecorate(){
  panel(0,5,800,56,DARK);text("TEST / "+std::string(playable_demo::scenarios[demo->selected].title),12,8,620,GOLD,LV_FONT_DEFAULT);
  text(demo->ready?playable_demo::scenarios[demo->selected].instruction:"Starting TEST link: keep cards away until this instruction changes.",12,28,620,CREAM,LV_FONT_DEFAULT);
- button("EXIT TEST",640,8,150,[]{demoMenu();},true,44);
+ button("EXIT TEST",640,8,150,[]{demoFinish("Canceled - presenter exited the scenario before completion.");},true,44);
  auto k=demoKind();
  if(page==Page::Place&&playable_demo::placementDiagnostic(k))button("SUBMIT EXCLUDED SITE",440,349,335,[]{bool ok=g().build(demo->kind,demo->target);if(!ok)sound("ERROR");demoFinish(std::string("Validator diagnostic at ")+(demo->kind==0?"E":"V")+std::to_string(demo->target+1)+": "+(ok?"accepted":g().error));},true,42);
  if(k==DemoKind::RollAgain&&page==Page::Home)button("TRY SECOND ROLL",22,411,340,[]{bool ok=g().roll();if(!ok)sound("ERROR");demoFinish(ok?"Second roll accepted unexpectedly.":"Validator rejected second roll: "+g().error);});
@@ -279,30 +292,40 @@ void renderCheckoff(){
   testList=lv_obj_create(root);lv_obj_set_pos(testList,16,143);lv_obj_set_size(testList,768,249);lv_obj_set_style_bg_color(testList,lv_color_hex(DARK),0);lv_obj_set_style_pad_all(testList,7,0);
   int row=0;for(int i=0;i<playable_demo::count;i++)if(playable_demo::scenarios[i].category==demo->category){auto& s=playable_demo::scenarios[i];auto* b=button(std::string(s.title)+"  ["+s.ids+"]",0,row++*57,728,[i]{selectDemo(i);},true,50);lv_obj_set_style_text_font(lv_obj_get_child(b,0),LV_FONT_DEFAULT,0);lv_obj_set_parent(b,testList);}
   lv_obj_update_layout(testList);lv_obj_scroll_to_y(testList,demo->scroll[demo->category],LV_ANIM_OFF);
-  button("RETURN HOME",20,411,240,[]{closeCheckoff();});text("Prepare -> perform real actions -> see outcome -> automatic return.\nTest fixtures and card drafts stay in RAM. No saves.",280,414,500,MUTED,LV_FONT_DEFAULT);return;
+  button("RETURN HOME",20,411,240,[]{closeCheckoff();});text("Prepare -> perform real actions -> inspect receipt -> CLOSE.\nTest fixtures and card drafts stay in RAM. No saves.",280,414,500,MUTED,LV_FONT_DEFAULT);return;
  }
  const auto& s=playable_demo::scenarios[demo->selected];
- header(page==Page::TestOutcome?"ACTUAL OUTCOME":s.title);
- button("EXIT TEST",630,10,155,[]{demoMenu();},true,40);
  if(page==Page::TestOutcome){
-  // Board changes remain visible alongside actual before/after values. The
-  // inspection box scrolls for detail; the first viewport contains the payment.
-  int acquired=-1;for(int c=0;c<5;c++)if(g().p[0].fresh[c]>demo->before->p[0].fresh[c])acquired=c;
-  if(acquired>=0){panel(22,85,380,285,DARK);text("PLAYER 1 / PRIVATE DRAW",40,106,340,GOLD,LV_FONT_DEFAULT);text(cardName[acquired],40,155,340,CREAM,bigFont());text("Deck: "+std::to_string(demo->before->deck.size())+" -> "+std::to_string(g().deck.size()),40,220,340);text("Paid: "+std::to_string(demo->before->p[0].hand[2]-g().p[0].hand[2])+" Wool + "+std::to_string(demo->before->p[0].hand[3]-g().p[0].hand[3])+" Grain + "+std::to_string(demo->before->p[0].hand[4]-g().p[0].hand[4])+" Ore\nBank increase: "+std::to_string(g().bank[2]-demo->before->bank[2])+" / "+std::to_string(g().bank[3]-demo->before->bank[3])+" / "+std::to_string(g().bank[4]-demo->before->bank[4])+"\nNo card play required to finish.",40,270,340,MUTED,LV_FONT_DEFAULT);}
-  else {drawBoard();}
-  auto* box=lv_obj_create(root);lv_obj_set_pos(box,420,66);lv_obj_set_size(box,365,329);lv_obj_set_style_bg_color(box,lv_color_hex(DARK),0);lv_obj_set_style_pad_all(box,9,0);
-  auto* l=lv_label_create(box);testEvidenceLabel=l;lv_obj_set_width(l,330);lv_label_set_text(l,demoEvidence().c_str());lv_obj_set_style_text_color(l,lv_color_hex(CREAM),0);lv_obj_set_style_text_font(l,LV_FONT_DEFAULT,0);
-  testLiveLabel=text("Outcome visible for >=3s; waiting for sound completion...",22,414,750,GOLD,LV_FONT_DEFAULT);
-  if(!demo->resultAt){demo->resultAt=lv_tick_get();}return;
+  header(demo->heading);
+  text("TEST: "+std::string(s.title)+"  |  TIDR "+s.ids,22,65,750,GOLD,LV_FONT_DEFAULT);
+  demoScrollText(demo->frozen,22,100,756,292);
+  button("CLOSE",590,411,185,[]{demoMenu();});
+  text("Result stays here until CLOSE. Scroll for details.",22,422,550,GOLD,LV_FONT_DEFAULT);
+  if(!demo->resultAt)demo->resultAt=lv_tick_get();
+  return;
  }
+ header(s.title);button("EXIT TEST",630,10,155,[]{demoFinish("Canceled - presenter exited the scenario before completion.");},true,40);
  text(s.instruction,22,78,750,GOLD);statusLabel=text(statusText(),22,145,750,MUTED,LV_FONT_DEFAULT);
  testLiveLabel=text(demo->live,22,195,750,CREAM,LV_FONT_DEFAULT);
  const auto k=demoKind();
  if(playable_demo::diagnostic(k))button(k==DemoKind::Below300?"INJECT 299 ms":k==DemoKind::At300?"INJECT 300 ms":"INSPECT DIAGNOSTIC",22,325,550,[]{demoDiagnostic();});
  else if(k>=DemoKind::HearDice){
   const char* cue=k==DemoKind::HearRobber?"ROBBER":k==DemoKind::HearError?"ERROR":k==DemoKind::HearBuild?"BUILD":k==DemoKind::HearTrade?"TRADE":k==DemoKind::HearScan?"SCAN":"DICE";
-  button(std::string("PLAY ")+cue,22,325,350,[cue]{sound(cue);if(demoKind()!=DemoKind::SoundReplay)demoFinish(std::string("Requested production cue: ")+cue+". Listen to the physical speaker; UART cannot verify audible onset.");},demo->ready);
+  button(std::string("PLAY ")+cue,22,325,350,[cue]{demo->soundWaiting=true;demo->soundAt=lv_tick_get();sound(cue);demo->live=std::string(cue)+" cue sent to WROOM; awaiting playback acknowledgment. Listen to the speaker.";refresh();},demo->ready&&!demo->soundWaiting);
   if(k==DemoKind::SoundReplay)button("REPLAY SAME EVENT",390,325,385,[]{if(!demo->lastSound.empty())uart_link_send(demo->lastSound.c_str());},demo->ready);
  }
  button("RESTART SCENARIO",22,411,340,[]{selectDemo(demo->selected);});
+}
+
+// Avoid nesting rich TEST previews under the normal renderer's large stack frame.
+__attribute__((noinline)) void renderDemoTransaction(){
+ chrome();
+ if(page==Page::Trade)demoTradePage();
+ else if(page==Page::Bank)demoBankPage();
+ else {
+  demoScrollText(confirmation+"\n\n"+demoPreview(cancelPage),22,70,756,325);
+  button("CANCEL",22,411,245,[]{confirmed=nullptr;approving=false;tradeApproval=0;go(cancelPage);});
+  button("CONFIRM",450,411,325,[]{auto fn=std::move(confirmed);if(lv_tick_elaps(approvalAt)>=60000){demo->expired=true;approving=false;tradeApproval=0;demoFinish("Approval expired - pending action not committed.");return;}approving=tradeApproval==1;if(fn)fn();});
+ }
+ demoDecorate();
 }

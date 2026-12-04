@@ -47,3 +47,7 @@ cc -std=c11 -fsanitize=address,undefined tests/checkoff_audio.c -o "$test_dir/ch
 # Prepared playable-demo states and actual production-rule outcomes.
 c++ -std=c++17 -fsanitize=address,undefined tests/demo_fixtures.cpp -o "$test_dir/demo-fixtures"
 "$test_dir/demo-fixtures"
+
+# TEST receipts preserve each committed transfer, including net-zero balances.
+c++ -std=c++17 -fsanitize=address,undefined tests/demo_receipt.cpp -o "$test_dir/demo-receipt"
+"$test_dir/demo-receipt"

@@ -12,6 +12,7 @@
 #include "player_registry.hpp"
 #include "uart_link.h"
 #include "demo_scenarios.hpp"
+#include "demo_receipt.hpp"
 #include "../wroom_firmware/main/nfc_card_filter.h"
 extern "C" void catan_ui_set_status(const char* status);
 #ifdef ESP_PLATFORM
@@ -154,7 +155,7 @@ void refresh(){
  redrawPending=true;
  if(lv_async_call([](void*){render();redrawPending=false;},nullptr)!=LV_RESULT_OK)redrawPending=false;
 }
-void go(Page next){if(inCheckoff()&&next==Page::Welcome){demoMenu();return;}std::printf("[UI] %s -> %s\n",name(page),name(next));if(next!=Page::Players)enroll=-1;page=next;message.clear();lastInput=lv_tick_get();refresh();}
+void go(Page next){if(page==Page::TestOutcome&&inCheckoff()&&next!=Page::TestMenu)return;if(inCheckoff()&&next==Page::Welcome){demoMenu();return;}std::printf("[UI] %s -> %s\n",name(page),name(next));if(next!=Page::Players)enroll=-1;page=next;message.clear();lastInput=lv_tick_get();refresh();}
 void error(){sound("ERROR");message=g().error;std::printf("[UI] Rejected: %s\n",message.c_str());refresh();}
 lv_obj_t* text(const std::string& s,int x,int y,int w=750,unsigned color=CREAM,const lv_font_t* f=nullptr){
  auto* o=lv_label_create(root);lv_obj_set_pos(o,x,y);lv_obj_set_width(o,w);lv_label_set_text(o,s.c_str());
@@ -196,6 +197,7 @@ void bind(lv_obj_t* obj,lv_event_code_t code,std::function<void()> fn){
  callbacks.push_back(std::move(fn));lv_obj_add_event_cb(obj,[](lv_event_t* e){
   std::string label;auto* target=(lv_obj_t*)lv_event_get_target(e);
   if(lv_obj_check_type(target,&lv_button_class)&&lv_obj_get_child_count(target))label=lv_label_get_text(lv_obj_get_child(target,0));
+  if(page==Page::TestOutcome&&label!="CLOSE")return;
   demoInput(label);
   if(redrawPending)return;
   Page prior=page;
@@ -474,11 +476,11 @@ __attribute__((noinline)) void renderNormal(){
    if(i==cardSetupSlot)state="SCAN CARD NOW";
    button(player(i)+"\n"+state,22+i*194,135,180,[i]{cardSetupSlot=i;message="Scan the physical card labeled "+std::to_string(i+1)+".";refresh();},!cardSetupReview,108);
   }
-  text(inCheckoff()?"TEST: temporary RAM bindings only. Completion returns automatically.\nYour saved card identities are never replaced.":"Bindings stay in the S3 after restart and SD removal. Saving clears\nthis game's player selection; it does not change the board or SD files.",25,262,750,MUTED,LV_FONT_DEFAULT);
+  text(inCheckoff()?"TEST: temporary RAM bindings only. Inspect the result, then CLOSE.\nYour saved card identities are never replaced.":"Bindings stay in the S3 after restart and SD removal. Saving clears\nthis game's player selection; it does not change the board or SD files.",25,262,750,MUTED,LV_FONT_DEFAULT);
   statusLabel=text(statusText(),25,310,750,MUTED,LV_FONT_DEFAULT);
   lv_obj_set_height(statusLabel,36);lv_label_set_long_mode(statusLabel,LV_LABEL_LONG_DOT);
   button(cardSetupReview?"BACK":"CANCEL",22,411,230,[]{
-   if(inCheckoff()){demoMenu();return;}
+   if(inCheckoff()){demoFinish("Canceled - temporary card registration stopped; no NVS write.");return;}
    if(cardSetupReview){cardSetupReview=false;refresh();}else go(Page::Players);});
   button(cardSetupReview?"SAVE FIXED BINDINGS":"REVIEW BINDINGS",335,411,440,[]{
    if(inCheckoff())return; // Test registration never writes persistent identities.
@@ -660,6 +662,7 @@ void render(){
  saveBadge=nullptr;rollCaption=nullptr;rollDice[0]=rollDice[1]=nullptr;statusLabel=nullptr;lv_obj_clean(root);callbacks.clear();lines.clear();
  testLiveLabel=nullptr;testList=nullptr;testEvidenceLabel=nullptr;
  if(inCheckoff()&&(page==Page::TestMenu||page==Page::TestCase||page==Page::TestOutcome))renderCheckoff();
+ else if(inCheckoff()&&(page==Page::Trade||page==Page::Bank||page==Page::Confirm))renderDemoTransaction();
  else renderNormal();
 }
 } // namespace

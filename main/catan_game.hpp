@@ -8,6 +8,7 @@
 #include <numeric>
 #include <cmath>
 #include <cstdint>
+#include <functional>
 
 namespace catan_game {
 using Hand = std::array<int,5>;
@@ -37,6 +38,10 @@ struct Game {
  std::array<int,72> harbors{}; // Per coast edge: -2 none, -1 generic, 0..4 resource.
  int winner=-1;
  int longest=-1,army=-1; bool devPlayed=false; std::string error;
+ // Optional TEST receipt observer. Empty in normal play; never decides a rule
+ // or changes balances. Reports each committed change, including intermediate
+ // discard/theft transfers that would disappear in a final-state diff.
+ std::function<void(int,int,int,const char*)> observeResource;
  explicit Game(uint32_t seed=1):rng(seed) { harbors.fill(-2); makeBoard(); makeDeck(); }
  bool fail(const std::string& s) { error=s; return false; }
  void note(int who,const std::string& s) {
@@ -45,6 +50,7 @@ struct Game {
  void change(int who,int r,int n,const char* reason) {
   p[who].hand[r]+=n; p[who].pending[r]+=n;
   note(who,std::string(reason)+": "+(n>=0?"+":"")+std::to_string(n)+" "+resource[r]);
+  if(observeResource && n)observeResource(who,r,n,reason);
  }
  static int total(const Hand& h) {return std::accumulate(h.begin(),h.end(),0);}
  int count()const {int n=0; for(auto& a:p)n+=a.enabled; return n;}

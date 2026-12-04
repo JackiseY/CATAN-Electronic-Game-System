@@ -89,8 +89,11 @@ See [complete game behavior and save compatibility](GAME_RULES.md) and [BLE/stor
 Welcome → **TEST** opens five categories with 86 independently selectable demo
 entries. Each prepares a consistent RAM fixture. The presenter performs the real
 purchase, trade, placement, roll, discard or NFC approval through the normal game
-controls. Actual results remain visible for at least three seconds; after audio
-feedback completes, the UI returns automatically to the same TEST category.
+controls. Each actual result is frozen and stays open until **CLOSE** returns to
+the same TEST category and scroll position. Receipts list each committed resource
+transfer, starting/ending balances, relevant piece/card/dice changes and hardware
+evidence. TEST trade previews show holdings, requested quantities and shortages
+before approval; normal-game hand privacy remains unchanged.
 START GAME / RESUME retain the full game. Demo fixtures never overwrite SD saves
 or fixed NFC bindings; EXIT TEST is available during every scenario.
 
@@ -105,7 +108,11 @@ targets from the same checkout. Both boards received the playable firmware, and 
 was confirmed on hardware. A subsequent S3 TEST-message dispatch fix restored
 physical sound playback and card registration. A follow-up result-page stack
 reduction passes host/UI tests and compilation. Physical checks confirmed timeout
-results, sound playback, four-card registration and automatic return to the TEST menu.
+results, sound playback, four-card registration and the previous timed return.
+The manual-CLOSE receipt update changes only S3 firmware. On December 3, 2026,
+the presenter flashed the update, restored the PCB connection, and reported normal
+operation with no issues found in the checks performed. This is a physical spot
+check, not certification of every scenario. WROOM firmware and wiring are unchanged.
 See the demo notes for verification limits. The earlier checklist firmware
 is superseded by this playable implementation; previous full-game release
 acceptance below does not certify the new demonstration.

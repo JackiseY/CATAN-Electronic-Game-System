@@ -29,6 +29,11 @@ lv_obj_t* findButton(lv_obj_t* obj,const std::string& label){
  for(uint32_t i=0;i<lv_obj_get_child_count(obj);i++)if(auto* found=findButton(lv_obj_get_child(obj,i),label))return found;
  return nullptr;
 }
+lv_obj_t* findLabel(lv_obj_t* obj,const std::string& value){
+ if(lv_obj_check_type(obj,&lv_label_class)&&value==lv_label_get_text(obj))return obj;
+ for(uint32_t i=0;i<lv_obj_get_child_count(obj);i++)if(auto* found=findLabel(lv_obj_get_child(obj,i),value))return found;
+ return nullptr;
+}
 void click(const std::string& label){pump();auto* obj=findButton(root,label);assert(obj&&!lv_obj_has_state(obj,LV_STATE_DISABLED));lv_obj_send_event(obj,LV_EVENT_CLICKED,nullptr);pump();}
 void activeGame(){
  game=std::make_unique<Game>(123);for(int i=0;i<3;i++){g().p[i].enabled=true;keys[i]=cardKeys[i];}keys[3].clear();
@@ -86,18 +91,29 @@ int main(){
  assert(inCheckoff()&&page==Page::TestMenu);capture("demo-menu");
  auto reply=[](const std::string& tail){char prefix[64];snprintf(prefix,sizeof prefix,"TEST:%s",tail.c_str());receiveFromWroom(prefix);pump();};
  (void)reply;
- auto beginDemo=[](DemoKind k){selectDemo(playable_demo::index(k));pump();char line[80];snprintf(line,sizeof line,"TEST:READY:%08x",demo->session);receiveFromWroom(line);receiveFromWroom("WROOM:READY");receiveFromWroom("NFC:READY");pump();};
+ auto beginDemo=[](DemoKind k){selectDemo(playable_demo::index(k));pump();assert(demo->receipt->transfers.empty()&&demo->frozen.empty());char line[80];snprintf(line,sizeof line,"TEST:READY:%08x",demo->session);receiveFromWroom(line);receiveFromWroom("WROOM:READY");receiveFromWroom("NFC:READY");pump();};
  auto scan=[](const std::string& uid){char line[96];snprintf(line,sizeof line,"TEST:UID:%08x:900:%s",demo->session,uid.c_str());receiveFromWroom(line);pump();};
  auto finishAudio=[](){auto events=demo->audio;for(auto e:events){if(e.done)continue;char line[100];snprintf(line,sizeof line,"TEST:AUDIO:DISPATCH:%08x:%u:0:5:100",demo->session,e.id);receiveFromWroom(line);snprintf(line,sizeof line,"TEST:AUDIO:DONE:%08x:%u",demo->session,e.id);receiveFromWroom(line);}pump();};
- auto autoReturn=[&](){assert(page==Page::TestOutcome);finishAudio();lv_tick_inc(3100);demoTick();pump();assert(page==Page::TestMenu&&demo->selected<0);};
+ auto closeReceipt=[&](){
+  assert(page==Page::TestOutcome);auto frozen=demo->frozen;auto state=checkpoint::encode(g(),keys);auto category=demo->category;
+  assert(demo->receipt->reconciles(*demo->before,g()));
+  auto* close=findButton(root,"CLOSE");assert(close);lv_obj_update_layout(root);lv_area_t area;lv_obj_get_coords(close,&area);assert(area.y1>=402&&area.y2<480);
+  auto* content=findLabel(root,frozen);assert(content);auto* box=lv_obj_get_parent(content);
+  lv_obj_scroll_to_y(box,400,LV_ANIM_OFF);pump();lv_area_t afterScroll;lv_obj_get_coords(close,&afterScroll);assert(afterScroll.y1==area.y1&&afterScroll.y2==area.y2);
+  finishAudio();scan(bindings[0]);receiveFromWroom("NFC:OFFLINE");receiveFromWroom("SAVE:OK:00000000");receiveFromWroom("LOAD:END");
+  lv_obj_send_event(root,LV_EVENT_CLICKED,nullptr);
+  lv_tick_inc(61000);demoTick();pump();refresh();pump();
+  assert(page==Page::TestOutcome&&demo->frozen==frozen&&checkpoint::encode(g(),keys)==state);
+  click("CLOSE");assert(page==Page::TestMenu&&demo->selected<0&&demo->category==category&&checkpoint::encode(g(),keys)==state);
+ };
  // Disconnected UART must not block category navigation. Exercise the actual
- // menu buttons, timeout result and automatic return, without WROOM replies.
+ // menu buttons, timeout result and manual CLOSE, without WROOM replies.
  click("Sound Effects");assert(page==Page::TestMenu&&demo->category==4);
  click("Hear a Sound: Dice Roll  [6.1]");assert(page==Page::TestCase&&!demo->ready);
  assert(lv_obj_has_state(findButton(root,"PLAY DICE"),LV_STATE_DISABLED));
  lv_tick_inc(15001);demoTick();pump();assert(page==Page::TestOutcome);
  assert(demo->result.find("No WROOM session acknowledgment")!=std::string::npos);
- autoReturn();assert(demo->category==4&&findButton(root,"Hear a Sound: Dice Roll  [6.1]"));
+ closeReceipt();assert(demo->category==4&&findButton(root,"Hear a Sound: Dice Roll  [6.1]"));
  for(const auto& scenario:playable_demo::scenarios){auto f=playable_demo::prepare(scenario.kind,27);assert(validState(*f.game));}
  // Purchase acceptance: user identifies, opens Build, buys and sees actual card.
  beginDemo(DemoKind::BuyCard);assert(page==Page::Gate);auto initialDeck=g().deck.size();
@@ -105,10 +121,10 @@ int main(){
  scan(bindings[1]);assert(page==Page::Gate);scan(bindings[0]);assert(page==Page::Home);
  click("BUILD & EXPAND");click("DEVELOPMENT | wool + grain + ore");assert(page==Page::Confirm&&g().deck.size()==initialDeck);
  auto* purchaseConfirm=findButton(root,"CONFIRM");lv_obj_send_event(purchaseConfirm,LV_EVENT_CLICKED,nullptr);lv_obj_send_event(purchaseConfirm,LV_EVENT_CLICKED,nullptr);pump();
- assert(page==Page::TestOutcome&&g().deck.size()+1==initialDeck&&demo->confirmInputs==2);
+ assert(page==Page::TestOutcome&&g().deck.size()+1==initialDeck&&demo->confirmInputs==1);
  assert(g().p[0].hand==Hand{}&&g().conserved());capture("demo-card-outcome");
- // Viewing starts after render; pending playback prevents early auto-return.
- lv_tick_inc(3200);demoTick();pump();assert(page==Page::TestOutcome);autoReturn();
+ // Viewing starts after render; pending playback prevents early persistent receipts.
+ lv_tick_inc(3200);demoTick();pump();assert(page==Page::TestOutcome);closeReceipt();
  // Full seven acceptance: keep running through both discards, move and theft.
  beginDemo(DemoKind::FullSeven);scan(bindings[0]);click("ROLL DICE");assert(page==Page::Rolling);
  for(int n=0;n<dice_art::frames+20;n++){lv_tick_inc(65);lv_timer_handler();pump();}
@@ -117,86 +133,103 @@ int main(){
  assert(!demo->outcome&&g().phase==Phase::Discard&&authWho==2);scan(bindings[2]);discardAmount={};discardAmount[2]=4;refresh();pump();click("CONFIRM DISCARD");click("CONFIRM");
  assert(!demo->outcome&&g().phase==Phase::Robber&&g().p[0].hand[0]==7);scan(bindings[0]);hexChoice=0;click("CONFIRM ROBBER");click("CONFIRM");
  assert(!demo->outcome&&page==Page::Victim);click("Player 2");click("CONFIRM");
- assert(page==Page::TestOutcome&&g().phase==Phase::Actions&&g().total(g().p[0].hand)==8&&g().total(g().p[1].hand)==3&&g().total(g().p[2].hand)==5&&g().conserved());capture("demo-seven-outcome");autoReturn();
+ assert(page==Page::TestOutcome&&g().phase==Phase::Actions&&g().total(g().p[0].hand)==8&&g().total(g().p[1].hand)==3&&g().total(g().p[2].hand)==5&&g().conserved());assert(demo->receipt->transfers.size()==3);
+ assert(demo->receipt->transfers[0].from==1&&demo->receipt->transfers[0].to==-1&&demo->receipt->transfers[0].amount==4);
+ assert(demo->receipt->transfers[1].from==2&&demo->receipt->transfers[1].to==-1&&demo->receipt->transfers[1].amount==4);
+ assert(demo->receipt->transfers[2].from==1&&demo->receipt->transfers[2].to==0&&demo->receipt->transfers[2].amount==1);
+ capture("demo-seven-outcome");closeReceipt();
  // Normal placement UI, not a diagnostic, makes the city and returns a piece.
  beginDemo(DemoKind::City);scan(bindings[0]);click("BUILD & EXPAND");click("CITY | 2 grain + 3 ore");int selectedSite=site;click("CONFIRM PLACEMENT");click("CONFIRM");
- assert(page==Page::TestOutcome&&g().vertices[selectedSite].level==2&&g().pieces(0,1)==0);capture("demo-city-outcome");autoReturn();
- beginDemo(DemoKind::RejectPurchase);scan(bindings[0]);click("BUILD & EXPAND");auto before=checkpoint::encode(g(),keys);click("DEVELOPMENT | wool + grain + ore");click("CONFIRM");assert(page==Page::TestOutcome&&checkpoint::encode(g(),keys)==before);autoReturn();
- beginDemo(DemoKind::CancelPurchase);scan(bindings[0]);click("BUILD & EXPAND");before=checkpoint::encode(g(),keys);click("DEVELOPMENT | wool + grain + ore");click("CANCEL");assert(page==Page::TestOutcome&&checkpoint::encode(g(),keys)==before);autoReturn();
+ assert(page==Page::TestOutcome&&g().vertices[selectedSite].level==2&&g().pieces(0,1)==0);
+ assert(demo->receipt->transfers.size()==2&&demo->receipt->transfers[0].resource==3&&demo->receipt->transfers[0].amount==2&&demo->receipt->transfers[1].resource==4&&demo->receipt->transfers[1].amount==3);
+ assert(demo->frozen.find("cities 4 -> 3")!=std::string::npos&&demo->frozen.find("settlements 4 -> 5")!=std::string::npos);
+ capture("demo-city-outcome");closeReceipt();
+ beginDemo(DemoKind::RejectPurchase);scan(bindings[0]);click("BUILD & EXPAND");auto before=checkpoint::encode(g(),keys);click("DEVELOPMENT | wool + grain + ore");click("CONFIRM");assert(page==Page::TestOutcome&&checkpoint::encode(g(),keys)==before);closeReceipt();
+ beginDemo(DemoKind::CancelPurchase);scan(bindings[0]);click("BUILD & EXPAND");before=checkpoint::encode(g(),keys);click("DEVELOPMENT | wool + grain + ore");click("CANCEL");assert(page==Page::TestOutcome&&checkpoint::encode(g(),keys)==before);closeReceipt();
  // Remaining interactive families use the same actual confirmation widgets.
  for(auto k:{DemoKind::Road,DemoKind::Settlement,DemoKind::LastRoad,DemoKind::LastSettlement,DemoKind::LastCity}){
   beginDemo(k);scan(bindings[0]);click("BUILD & EXPAND");
   click(demo->kind==0?"ROAD | brick + lumber":demo->kind==1?"SETTLEMENT | brick + lumber + wool + grain":"CITY | 2 grain + 3 ore");
-  click("CONFIRM PLACEMENT");click("CONFIRM");assert(page==Page::TestOutcome&&g().conserved());autoReturn();
+  click("CONFIRM PLACEMENT");click("CONFIRM");assert(page==Page::TestOutcome&&g().conserved());closeReceipt();
  }
  for(auto& scenario:playable_demo::scenarios)if(playable_demo::placementDiagnostic(scenario.kind)){
   beginDemo(scenario.kind);scan(bindings[0]);click("BUILD & EXPAND");
   click(demo->kind==0?"ROAD | brick + lumber":demo->kind==1?"SETTLEMENT | brick + lumber + wool + grain":"CITY | 2 grain + 3 ore");
-  before=checkpoint::encode(g(),keys);click("SUBMIT EXCLUDED SITE");assert(page==Page::TestOutcome&&checkpoint::encode(g(),keys)==before);autoReturn();
+  before=checkpoint::encode(g(),keys);click("SUBMIT EXCLUDED SITE");assert(page==Page::TestOutcome&&checkpoint::encode(g(),keys)==before);closeReceipt();
  }
  for(auto k:{DemoKind::Bank4,DemoKind::Bank3,DemoKind::Bank2,DemoKind::BankUnowned,DemoKind::BankWrong,DemoKind::BankPoor,DemoKind::BankEmpty,DemoKind::BankApproval}){
-  beginDemo(k);scan(bindings[0]);click("BANK & HARBORS");click("CONFIRM EXCHANGE");click("CONFIRM");assert(page==Page::TestOutcome);autoReturn();
+  beginDemo(k);scan(bindings[0]);click("BANK & HARBORS");click("CONFIRM EXCHANGE");click("CONFIRM");assert(page==Page::TestOutcome);closeReceipt();
  }
  for(auto k:{DemoKind::Trade,DemoKind::TradePoor,DemoKind::TradeOverlap,DemoKind::TradeApproval}){
   beginDemo(k);scan(bindings[0]);click("PLAYER TRADE");offer={};request={};offer[0]=k==DemoKind::TradeOverlap?1:2;request[k==DemoKind::TradeOverlap?0:4]=k==DemoKind::TradePoor?2:1;refresh();pump();
+  if(k==DemoKind::TradePoor)assert(demoTradeCheck().find("holds 1, short 1")!=std::string::npos);
+  capture(k==DemoKind::TradePoor?"demo-trade-shortage":"demo-trade-proposal");
   before=checkpoint::encode(g(),keys);click("REVIEW & APPROVE");click("CONFIRM");assert(page==Page::Gate&&checkpoint::encode(g(),keys)==before);
-  scan(bindings[0]);assert(page==Page::Gate);scan(bindings[1]);click("APPROVE TRADE");assert(page==Page::TestOutcome);autoReturn();
+  scan(bindings[0]);assert(page==Page::Gate);scan(bindings[1]);click("APPROVE TRADE");assert(page==Page::TestOutcome);
+  if(k==DemoKind::Trade||k==DemoKind::TradeApproval){assert(demo->receipt->transfers.size()==2);assert(demo->receipt->transfers[0].from==0&&demo->receipt->transfers[0].amount==2);assert(demo->receipt->transfers[1].from==1&&demo->receipt->transfers[1].resource==4);}
+  else{assert(demo->receipt->transfers.empty());assert(demo->frozen.find("Outcome: rejected")!=std::string::npos);}
+  closeReceipt();
  }
- beginDemo(DemoKind::TradeEmpty);scan(bindings[0]);click("PLAYER TRADE");click("REVIEW & APPROVE");assert(page==Page::TestOutcome);autoReturn();
+ beginDemo(DemoKind::TradeEmpty);scan(bindings[0]);click("PLAYER TRADE");click("REVIEW & APPROVE");assert(page==Page::TestOutcome);closeReceipt();
  for(auto k:{DemoKind::Knight,DemoKind::Monopoly,DemoKind::Plenty,DemoKind::FreeRoads,DemoKind::SecondCard}){
   beginDemo(k);scan(bindings[0]);click("YOUR CARDS");click("PLAY SELECTED CARD");click("CONFIRM");
   if(k==DemoKind::Knight){assert(!demo->outcome);hexChoice=0;click("CONFIRM ROBBER");click("CONFIRM");click("Player 2");click("CONFIRM");}
   if(k==DemoKind::FreeRoads){assert(!demo->outcome);click("CONFIRM PLACEMENT");click("CONFIRM");assert(!demo->outcome);click("CONFIRM PLACEMENT");click("CONFIRM");}
-  assert(page==Page::TestOutcome&&g().conserved());autoReturn();
+  assert(page==Page::TestOutcome&&g().conserved());closeReceipt();
  }
  for(auto k:{DemoKind::Produce,DemoKind::ShortOne,DemoKind::ShortMany,DemoKind::Roll}){
-  beginDemo(k);scan(bindings[0]);click("ROLL DICE");for(int n=0;n<dice_art::frames+20;n++){lv_tick_inc(65);lv_timer_handler();pump();}assert(page==Page::TestOutcome);autoReturn();
+  beginDemo(k);scan(bindings[0]);click("ROLL DICE");for(int n=0;n<dice_art::frames+20;n++){lv_tick_inc(65);lv_timer_handler();pump();}assert(page==Page::TestOutcome);closeReceipt();
  }
- beginDemo(DemoKind::RollAgain);scan(bindings[0]);assert(lv_obj_has_state(findButton(root,"ROLL DICE"),LV_STATE_DISABLED));click("TRY SECOND ROLL");assert(page==Page::TestOutcome);autoReturn();
+ beginDemo(DemoKind::RollAgain);scan(bindings[0]);assert(lv_obj_has_state(findButton(root,"ROLL DICE"),LV_STATE_DISABLED));click("TRY SECOND ROLL");assert(page==Page::TestOutcome);closeReceipt();
  for(auto k:{DemoKind::Robber,DemoKind::RobberEmpty,DemoKind::RobberNone}){
   beginDemo(k);scan(bindings[0]);hexChoice=0;click("CONFIRM ROBBER");click("CONFIRM");
-  if(k==DemoKind::Robber){assert(!demo->outcome);click("Player 2");click("CONFIRM");}assert(page==Page::TestOutcome);autoReturn();
+  if(k==DemoKind::Robber){assert(!demo->outcome);click("Player 2");click("CONFIRM");}assert(page==Page::TestOutcome);closeReceipt();
  }
- beginDemo(DemoKind::RobberSame);scan(bindings[0]);click("SUBMIT CURRENT HEX");assert(page==Page::TestOutcome);autoReturn();
- beginDemo(DemoKind::RobberIneligible);scan(bindings[0]);click("SUBMIT NONADJACENT P3");assert(page==Page::TestOutcome);autoReturn();
- beginDemo(DemoKind::WrongDiscard);scan(bindings[1]);click("CONFIRM DISCARD");click("CONFIRM");assert(page==Page::TestOutcome);autoReturn();
+ beginDemo(DemoKind::RobberSame);scan(bindings[0]);click("SUBMIT CURRENT HEX");assert(page==Page::TestOutcome);closeReceipt();
+ beginDemo(DemoKind::RobberIneligible);scan(bindings[0]);click("SUBMIT NONADJACENT P3");assert(page==Page::TestOutcome);closeReceipt();
+ beginDemo(DemoKind::WrongDiscard);scan(bindings[1]);click("CONFIRM DISCARD");click("CONFIRM");assert(page==Page::TestOutcome);closeReceipt();
  for(auto k:{DemoKind::Setup3,DemoKind::SetupReverse,DemoKind::SetupFirst,DemoKind::SetupSecond}){
-  beginDemo(k);for(int step=0;step<12&&!demo->outcome;step++){if(page==Page::Gate)scan(bindings[authWho]);click("CONFIRM PLACEMENT");if(page==Page::Gate)scan(bindings[authWho]);click("CONFIRM");}assert(page==Page::TestOutcome);autoReturn();
+  beginDemo(k);for(int step=0;step<12&&!demo->outcome;step++){if(page==Page::Gate)scan(bindings[authWho]);click("CONFIRM PLACEMENT");if(page==Page::Gate)scan(bindings[authWho]);click("CONFIRM");}assert(page==Page::TestOutcome);closeReceipt();
  }
- beginDemo(DemoKind::MissingApproval);scan(bindings[0]);click("PLAYER TRADE");offer[0]=2;request[4]=1;refresh();pump();click("REVIEW & APPROVE");click("CONFIRM");before=checkpoint::encode(g(),keys);lv_tick_inc(10001);demoTick();pump();assert(page==Page::TestOutcome&&checkpoint::encode(g(),keys)==before);autoReturn();
- beginDemo(DemoKind::EditApproval);scan(bindings[0]);click("PLAYER TRADE");offer[0]=2;request[4]=1;refresh();pump();click("REVIEW & APPROVE");click("CANCEL");click("-");click("INSPECT OLD APPROVAL");assert(page==Page::TestOutcome&&!confirmed);autoReturn();
+ beginDemo(DemoKind::MissingApproval);scan(bindings[0]);click("PLAYER TRADE");offer[0]=2;request[4]=1;refresh();pump();click("REVIEW & APPROVE");click("CONFIRM");before=checkpoint::encode(g(),keys);lv_tick_inc(10001);demoTick();pump();assert(page==Page::TestOutcome&&checkpoint::encode(g(),keys)==before);closeReceipt();
+ beginDemo(DemoKind::EditApproval);scan(bindings[0]);click("PLAYER TRADE");offer[0]=2;request[4]=1;refresh();pump();click("REVIEW & APPROVE");click("CANCEL");click("-");click("INSPECT OLD APPROVAL");assert(page==Page::TestOutcome&&!confirmed);closeReceipt();
  for(auto k:{DemoKind::Recovery,DemoKind::ManualTransfer,DemoKind::TradeInactive,DemoKind::Below300,DemoKind::At300}){
-  beginDemo(k);click(k==DemoKind::Below300?"INJECT 299 ms":k==DemoKind::At300?"INJECT 300 ms":"INSPECT DIAGNOSTIC");assert(page==Page::TestOutcome);autoReturn();
+  beginDemo(k);click(k==DemoKind::Below300?"INJECT 299 ms":k==DemoKind::At300?"INJECT 300 ms":"INSPECT DIAGNOSTIC");assert(page==Page::TestOutcome);closeReceipt();
  }
  // Re-entry, early exit and stale timers/telemetry cannot affect a new scenario.
  beginDemo(DemoKind::FullSeven);scan(bindings[0]);click("ROLL DICE");auto oldSession=demo->session;demoMenu();pump();assert(!rollTimer);
  beginDemo(DemoKind::BuyCard);before=checkpoint::encode(g(),keys);char stale[100];snprintf(stale,sizeof stale,"TEST:UID:%08x:900:01020304",oldSession);receiveFromWroom(stale);lv_tick_inc(2000);lv_timer_handler();pump();assert(page==Page::Gate&&checkpoint::encode(g(),keys)==before&&!demo->forcedA);
- click("EXIT TEST");beginDemo(DemoKind::Register4);
+ click("EXIT TEST");closeReceipt();beginDemo(DemoKind::Register4);
  for(int i=0;i<4;i++){click(player(i)+"\nNOT BOUND");scan(bindings[i]);}
- assert(page==Page::TestOutcome&&demo->temporaryCards==bindings&&registryWrites==0);autoReturn();
- beginDemo(DemoKind::RegisterDuplicate);click("Player 2\nNOT BOUND");scan(bindings[0]);assert(page==Page::TestOutcome);autoReturn();
- beginDemo(DemoKind::HearDice);pump();click("PLAY DICE");assert(page==Page::TestOutcome);autoReturn();
- beginDemo(DemoKind::SoundReplay);click("PLAY DICE");auto soundCommand=demo->lastSound;click("REPLAY SAME EVENT");assert(sent.back()==soundCommand);finishAudio();char dup[100];snprintf(dup,sizeof dup,"TEST:AUDIO:DUP:%08x:%u",demo->session,demo->audio.back().id);receiveFromWroom(dup);pump();assert(page==Page::TestOutcome&&demo->duplicate);autoReturn();
- beginDemo(DemoKind::ApprovalTimeout);scan(bindings[0]);click("BUILD & EXPAND");click("DEVELOPMENT | wool + grain + ore");before=checkpoint::encode(g(),keys);lv_tick_inc(60001);demoTick();pump();assert(page==Page::TestOutcome&&checkpoint::encode(g(),keys)==before&&!confirmed&&!approving);autoReturn();
- beginDemo(DemoKind::InjectFailure);scan(bindings[0]);click("BUILD & EXPAND");click("DEVELOPMENT | wool + grain + ore");before=checkpoint::encode(g(),keys);click("INJECT OFFLINE (SIMULATED)");assert(page==Page::TestOutcome&&checkpoint::encode(g(),keys)==before&&!confirmed);autoReturn();
- for(auto k:{DemoKind::PurchaseApproval,DemoKind::Once}){beginDemo(k);scan(bindings[0]);click("BUILD & EXPAND");click("DEVELOPMENT | wool + grain + ore");click("CONFIRM");assert(page==Page::TestOutcome);autoReturn();}
- beginDemo(DemoKind::CancelApproval);scan(bindings[0]);click("BUILD & EXPAND");click("DEVELOPMENT | wool + grain + ore");click("CANCEL");assert(page==Page::TestOutcome);autoReturn();
- beginDemo(DemoKind::ReaderFailure);scan(bindings[0]);click("BUILD & EXPAND");click("DEVELOPMENT | wool + grain + ore");before=checkpoint::encode(g(),keys);receiveFromWroom("NFC:OFFLINE");pump();assert(page==Page::TestOutcome&&checkpoint::encode(g(),keys)==before);autoReturn();
- beginDemo(DemoKind::Register3);for(int i=0;i<3;i++){click(player(i)+"\nNOT BOUND");scan(bindings[i]);}assert(page==Page::TestOutcome);autoReturn();
- beginDemo(DemoKind::UnknownCard);scan("AABBCCDD");assert(page==Page::TestOutcome);autoReturn();
- beginDemo(DemoKind::Latency);scan(bindings[0]);assert(page==Page::TestOutcome);autoReturn();
- beginDemo(DemoKind::RePresent);scan(bindings[0]);assert(!demo->outcome);lv_tick_inc(350);scan(bindings[0]);assert(page==Page::TestOutcome);autoReturn();
- beginDemo(DemoKind::Hold);scan(bindings[0]);char stats[128];snprintf(stats,sizeof stats,"TEST:NFC:%08x:100:10:90:40",demo->session);receiveFromWroom(stats);snprintf(stats,sizeof stats,"TEST:NFC:%08x:150:10:140:40",demo->session);receiveFromWroom(stats);assert(demo->raw==50&&demo->suppressed==50&&demo->uidEvents==1);lv_tick_inc(5001);receiveFromWroom("WROOM:READY");demoTick();pump();assert(page==Page::TestOutcome);autoReturn();
+ assert(page==Page::TestOutcome&&demo->temporaryCards==bindings&&registryWrites==0);closeReceipt();
+ beginDemo(DemoKind::RegisterDuplicate);click("Player 2\nNOT BOUND");scan(bindings[0]);assert(page==Page::TestOutcome);closeReceipt();
+ beginDemo(DemoKind::HearDice);pump();click("PLAY DICE");assert(page==Page::TestCase);finishAudio();assert(page==Page::TestOutcome);assert(demo->frozen.find("START -> END BALANCES")==std::string::npos);closeReceipt();
+ // A sent command is not playback success; a late DONE cannot rewrite timeout evidence.
+ beginDemo(DemoKind::HearRobber);click("PLAY ROBBER");assert(page==Page::TestCase&&demo->soundWaiting);
+ assert(lv_obj_has_state(findButton(root,"PLAY ROBBER"),LV_STATE_DISABLED));
+ lv_tick_inc(15001);demoTick();pump();assert(page==Page::TestOutcome&&demo->frozen.find("awaiting hardware confirmation")!=std::string::npos);closeReceipt();
+ beginDemo(DemoKind::HearDice);click("PLAY DICE");char queueFull[100];snprintf(queueFull,sizeof queueFull,"TEST:AUDIO:QUEUE_FULL:%08x:%u",demo->session,demo->audio.back().id);receiveFromWroom(queueFull);pump();assert(page==Page::TestOutcome&&demo->frozen.find("queue full")!=std::string::npos);closeReceipt();
+ beginDemo(DemoKind::SoundReplay);click("PLAY DICE");auto soundCommand=demo->lastSound;click("REPLAY SAME EVENT");assert(sent.back()==soundCommand);finishAudio();char dup[100];snprintf(dup,sizeof dup,"TEST:AUDIO:DUP:%08x:%u",demo->session,demo->audio.back().id);receiveFromWroom(dup);pump();assert(page==Page::TestOutcome&&demo->duplicate);closeReceipt();
+ beginDemo(DemoKind::ApprovalTimeout);scan(bindings[0]);click("BUILD & EXPAND");click("DEVELOPMENT | wool + grain + ore");before=checkpoint::encode(g(),keys);lv_tick_inc(60001);demoTick();pump();assert(page==Page::TestOutcome&&checkpoint::encode(g(),keys)==before&&!confirmed&&!approving);closeReceipt();
+ beginDemo(DemoKind::InjectFailure);scan(bindings[0]);click("BUILD & EXPAND");click("DEVELOPMENT | wool + grain + ore");before=checkpoint::encode(g(),keys);click("INJECT OFFLINE (SIMULATED)");assert(page==Page::TestOutcome&&checkpoint::encode(g(),keys)==before&&!confirmed);closeReceipt();
+ for(auto k:{DemoKind::PurchaseApproval,DemoKind::Once}){beginDemo(k);scan(bindings[0]);click("BUILD & EXPAND");click("DEVELOPMENT | wool + grain + ore");click("CONFIRM");assert(page==Page::TestOutcome);closeReceipt();}
+ beginDemo(DemoKind::CancelApproval);scan(bindings[0]);click("BUILD & EXPAND");click("DEVELOPMENT | wool + grain + ore");click("CANCEL");assert(page==Page::TestOutcome);closeReceipt();
+ beginDemo(DemoKind::ReaderFailure);scan(bindings[0]);click("BUILD & EXPAND");click("DEVELOPMENT | wool + grain + ore");before=checkpoint::encode(g(),keys);receiveFromWroom("NFC:OFFLINE");pump();assert(page==Page::TestOutcome&&checkpoint::encode(g(),keys)==before);closeReceipt();
+ beginDemo(DemoKind::Register3);for(int i=0;i<3;i++){click(player(i)+"\nNOT BOUND");scan(bindings[i]);}assert(page==Page::TestOutcome);closeReceipt();
+ beginDemo(DemoKind::UnknownCard);scan("AABBCCDD");assert(page==Page::TestOutcome);closeReceipt();
+ beginDemo(DemoKind::Latency);scan(bindings[0]);assert(page==Page::TestOutcome);closeReceipt();
+ beginDemo(DemoKind::RePresent);scan(bindings[0]);assert(!demo->outcome);lv_tick_inc(350);scan(bindings[0]);assert(page==Page::TestOutcome);closeReceipt();
+ beginDemo(DemoKind::Hold);scan(bindings[0]);char stats[128];snprintf(stats,sizeof stats,"TEST:NFC:%08x:100:10:90:40",demo->session);receiveFromWroom(stats);snprintf(stats,sizeof stats,"TEST:NFC:%08x:150:10:140:40",demo->session);receiveFromWroom(stats);assert(demo->raw==50&&demo->suppressed==50&&demo->uidEvents==1);lv_tick_inc(5001);receiveFromWroom("WROOM:READY");demoTick();pump();assert(page==Page::TestOutcome);closeReceipt();
  for(auto k:{DemoKind::HearRobber,DemoKind::HearError,DemoKind::HearBuild,DemoKind::HearTrade,DemoKind::HearScan}){
-  beginDemo(k);click(k==DemoKind::HearRobber?"PLAY ROBBER":k==DemoKind::HearError?"PLAY ERROR":k==DemoKind::HearBuild?"PLAY BUILD":k==DemoKind::HearTrade?"PLAY TRADE":"PLAY SCAN");assert(page==Page::TestOutcome);autoReturn();
+  beginDemo(k);click(k==DemoKind::HearRobber?"PLAY ROBBER":k==DemoKind::HearError?"PLAY ERROR":k==DemoKind::HearBuild?"PLAY BUILD":k==DemoKind::HearTrade?"PLAY TRADE":"PLAY SCAN");assert(page==Page::TestCase);finishAudio();assert(page==Page::TestOutcome);closeReceipt();
  }
- beginDemo(DemoKind::Seven);scan(bindings[0]);click("ROLL DICE");for(int n=0;n<dice_art::frames+20;n++){lv_tick_inc(65);lv_timer_handler();pump();}scan(bindings[1]);discardAmount={};discardAmount[1]=4;click("CONFIRM DISCARD");click("CONFIRM");assert(!demo->outcome);scan(bindings[2]);discardAmount={};discardAmount[2]=4;click("CONFIRM DISCARD");click("CONFIRM");assert(page==Page::TestOutcome&&g().phase==Phase::Robber);autoReturn();
- beginDemo(DemoKind::Hold);scan(bindings[0]);receiveFromWroom("NFC:OFFLINE");pump();assert(page==Page::TestOutcome&&demo->result.find("did not complete")!=std::string::npos);autoReturn();
- // Navigation preserves the selected category and scroll after automatic return.
+ beginDemo(DemoKind::Seven);scan(bindings[0]);click("ROLL DICE");for(int n=0;n<dice_art::frames+20;n++){lv_tick_inc(65);lv_timer_handler();pump();}scan(bindings[1]);discardAmount={};discardAmount[1]=4;click("CONFIRM DISCARD");click("CONFIRM");assert(!demo->outcome);scan(bindings[2]);discardAmount={};discardAmount[2]=4;click("CONFIRM DISCARD");click("CONFIRM");assert(!demo->outcome&&g().phase==Phase::Robber);scan(bindings[0]);hexChoice=0;click("CONFIRM ROBBER");click("CONFIRM");click("Player 2");click("CONFIRM");assert(page==Page::TestOutcome);closeReceipt();
+ beginDemo(DemoKind::Hold);scan(bindings[0]);receiveFromWroom("NFC:OFFLINE");pump();assert(page==Page::TestOutcome&&demo->result.find("did not complete")!=std::string::npos);closeReceipt();
+ // Navigation preserves the selected category and scroll after manual CLOSE.
  click("Trading & Purchases");lv_obj_scroll_to_y(testList,200,LV_ANIM_OFF);int scrollBefore=lv_obj_get_scroll_y(testList);
- beginDemo(DemoKind::BuyCard);scan(bindings[0]);capture("demo-turn");click("BUILD & EXPAND");click("DEVELOPMENT | wool + grain + ore");click("CONFIRM");capture("demo-card-outcome");autoReturn();assert(demo->category==0&&lv_obj_get_scroll_y(testList)==scrollBefore);
+ beginDemo(DemoKind::BuyCard);scan(bindings[0]);capture("demo-turn");click("BUILD & EXPAND");click("DEVELOPMENT | wool + grain + ore");click("CONFIRM");capture("demo-card-outcome");closeReceipt();assert(demo->category==0&&lv_obj_get_scroll_y(testList)==scrollBefore);
  // Missing feedback produces a timed failure, never leaves a pending fixture.
- selectDemo(playable_demo::index(DemoKind::BuyCard));pump();lv_tick_inc(15001);demoTick();pump();assert(page==Page::TestOutcome&&!demo->ready);autoReturn();
+ selectDemo(playable_demo::index(DemoKind::BuyCard));pump();lv_tick_inc(15001);demoTick();pump();assert(page==Page::TestOutcome&&!demo->ready);closeReceipt();
  receiveFromWroom("SAVE:OK:00000000");receiveFromWroom("LOAD:BEGIN:00000000");receiveFromWroom("LOAD:DATA:bad");receiveFromWroom("LOAD:END");
  for(const auto& line:sent)assert(line.rfind("BEGIN:",0)!=0&&line.rfind("DATA:",0)!=0&&line!="END\n"&&line!="LOAD\n");
  click("RETURN HOME");assert(!demo&&page==Page::Welcome&&checkpoint::encode(g(),keys)==original&&g().rng==rng&&cardKeys==bindings&&registryWrites==0&&!dirty);
@@ -236,6 +269,6 @@ int main(){
  receiveFromWroom("UID:01020304");assert(!confirmed&&!approving&&checkpoint::encode(g(),keys)==original);
  click("CONFIRM EXCHANGE");click("CONFIRM");assert(checkpoint::encode(g(),keys)!=original);
  original=checkpoint::encode(g(),keys);go(Page::Bank);pump();click("CONFIRM EXCHANGE");click("CONFIRM");assert(checkpoint::encode(g(),keys)!=original);
- std::cout<<"Playable demo acceptance, auto-return, session isolation, no SD/NVS writes and original production checks passed\n";
+ std::cout<<"Playable demo acceptance, persistent receipts, session isolation, no SD/NVS writes and original production checks passed\n";
  std::cout<<"LVGL UI: harbor setup, robber card gate, exit/cancel/save failure/timeout/ack and Resume passed\n";
 }
